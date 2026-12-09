@@ -15,6 +15,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util import dt as dt_util
 
 from .client import LSPXClient
 from .coordinator import LSPXConfigEntry, LSPXCoordinator
@@ -136,10 +137,11 @@ class LSPXInitialModeSelect(LSPXWebEntity, SelectEntity):
 # so Home Assistant keeps it and switches the projector to standby itself. Minutes; None is off.
 HDMI_STANDBY_DELAYS: dict[str, int | None] = {"off": None, "5_min": 5, "15_min": 15, "30_min": 30, "60_min": 60}
 # HDMI shows no picture: no link to the wireless unit, no source plugged into it, or a source that sends nothing.
-# Not while it connects, changes resolution or source, or updates its firmware.
+# Not while it connects, changes resolution or source, or updates its firmware, nor for a status not known.
 HDMI_NO_PICTURE = frozenset({HdmiStatus.DISCONNECTED, HdmiStatus.UNPLUGGED, HdmiStatus.NO_SIGNAL})
-# After a failed switch to standby, how long until the next try (seconds).
-HDMI_STANDBY_RETRY = 60.0
+# After a failed switch to standby, how long until the next try (seconds); after the last, it waits for HDMI to be
+# seen without a picture again.
+HDMI_STANDBY_RETRIES = (60.0, 300.0)
 
 
 def hdmi_without_picture(state: ProjectorState) -> bool:
@@ -153,9 +155,10 @@ def hdmi_without_picture(state: ProjectorState) -> bool:
 class LSPXHdmiStandbySelect(LSPXEntity, SelectEntity, RestoreEntity):
     """Switch the projector to standby once HDMI has shown no picture for a while.
 
-    Counted from the first poll that sees it (polls come once a minute, and the HDMI status is read on each), and
-    from scratch after anything else shows, after a poll fails, after the option changes and after Home Assistant
-    starts. A setting of Home Assistant's: available, and kept, while the projector does not answer.
+    Counted from the first poll (or HDMI status read between polls) that sees it, and from scratch after anything
+    else shows, after a poll fails, after the option changes and after Home Assistant starts. When the time is up, a
+    fresh poll checks first, so a source chosen meanwhile (in the app too) is not switched off. A setting of Home
+    Assistant's: available, and kept, while the projector does not answer.
     """
 
     _attr_entity_category = EntityCategory.CONFIG
@@ -166,6 +169,11 @@ class LSPXHdmiStandbySelect(LSPXEntity, SelectEntity, RestoreEntity):
     def __init__(self, coordinator: LSPXCoordinator) -> None:
         super().__init__(coordinator, "hdmi_standby")
         self._unsub_timer: CALLBACK_TYPE | None = None
+        self._attempting = False  # the time is up: polling, then switching to standby
+        self._failures = 0
+        self._removed = False
+        self._record: dict[str, Any] = coordinator.hdmi_standby
+        self._record.update(option="off", counting_since=None, last_standby=None, last_error=None)
 
     @property
     def available(self) -> bool:
@@ -176,12 +184,19 @@ class LSPXHdmiStandbySelect(LSPXEntity, SelectEntity, RestoreEntity):
         last = await self.async_get_last_state()
         if last is not None and last.state in HDMI_STANDBY_DELAYS:
             self._attr_current_option = last.state
-        self.async_on_remove(self._cancel_timer)
+        self._record["option"] = self._attr_current_option
         self._follow()
 
+    async def async_will_remove_from_hass(self) -> None:
+        self._removed = True
+        self._stop()
+        await super().async_will_remove_from_hass()
+
     async def async_select_option(self, option: str) -> None:
-        self._attr_current_option = option
-        self._cancel_timer()  # counted again with the new delay
+        if option == self._attr_current_option:
+            return
+        self._attr_current_option = self._record["option"] = option
+        self._stop()  # counted again with the new delay
         self._follow()
         self.async_write_ha_state()
 
@@ -203,11 +218,25 @@ class LSPXHdmiStandbySelect(LSPXEntity, SelectEntity, RestoreEntity):
     @callback
     def _follow(self) -> None:
         """Start counting when HDMI has just been seen without a picture; stop when anything else is seen."""
+        if self._attempting or self._removed:
+            return
         minutes = HDMI_STANDBY_DELAYS.get(self._attr_current_option or "off")
         if minutes is None or not self._without_picture():
-            self._cancel_timer()
-        elif self._unsub_timer is None:
-            self._unsub_timer = async_call_later(self.hass, minutes * 60, self._async_standby)
+            self._stop()
+        elif self._record["counting_since"] is None:
+            self._record["counting_since"] = dt_util.utcnow().isoformat()
+            self._failures = 0
+            self._schedule(minutes * 60)
+
+    @callback
+    def _schedule(self, seconds: float) -> None:
+        self._cancel_timer()
+        self._unsub_timer = async_call_later(self.hass, seconds, self._async_standby)
+
+    @callback
+    def _stop(self) -> None:
+        self._cancel_timer()
+        self._record["counting_since"] = None
 
     @callback
     def _cancel_timer(self) -> None:
@@ -217,16 +246,48 @@ class LSPXHdmiStandbySelect(LSPXEntity, SelectEntity, RestoreEntity):
 
     async def _async_standby(self, _now: Any) -> None:
         self._unsub_timer = None
-        if not self._without_picture():
-            return  # changed since the last poll; that poll's update counts again if need be
-        _LOGGER.info(
-            "%s: HDMI has had no picture for %s minutes: switching to standby",
-            self.coordinator.client.address,
-            HDMI_STANDBY_DELAYS.get(self._attr_current_option or "off"),
-        )
+        self._attempting = True
         try:
-            await self.coordinator.async_set_power(False)
+            error = await self._async_try_standby()
+        finally:
+            self._attempting = False
+            self._record["counting_since"] = None
+        if self._removed:
+            return
+        if error is None:
+            self._follow()  # what the attempt saw (no update may come for unchanged data): counted again if need be
+            return
+        address = self.coordinator.client.address
+        self._record["last_error"] = str(error)
+        if self._failures < len(HDMI_STANDBY_RETRIES):
+            retry = HDMI_STANDBY_RETRIES[self._failures]
+            self._failures += 1
+            _LOGGER.warning("%s: could not switch to standby (trying again in %d s): %s", address, retry, error)
+            if self._without_picture():
+                self._record["counting_since"] = dt_util.utcnow().isoformat()
+                self._schedule(retry)
+            return
+        # Given up: counted again once a poll sees something change.
+        _LOGGER.warning("%s: could not switch to standby, not trying again for now: %s", address, error)
+
+    async def _async_try_standby(self) -> HomeAssistantError | None:
+        """Poll, then switch to standby if HDMI still has no picture; the error if it failed."""
+        coordinator = self.coordinator
+        try:
+            await coordinator.async_refresh()  # what it shows now, not up to a minute ago
+            if self._removed or not self._without_picture():
+                return None
+            _LOGGER.info(
+                "%s: HDMI has had no picture for %s minutes: switching to standby",
+                coordinator.client.address,
+                HDMI_STANDBY_DELAYS.get(self._attr_current_option or "off"),
+            )
+            # Checked again once a source switch that holds the link is done: a source chosen meanwhile wins.
+            done = await coordinator.async_set_power(False, only_if=self._without_picture)
         except HomeAssistantError as err:
-            _LOGGER.warning("%s: could not switch to standby: %s", self.coordinator.client.address, err)
-            if self._unsub_timer is None and self._without_picture():
-                self._unsub_timer = async_call_later(self.hass, HDMI_STANDBY_RETRY, self._async_standby)
+            return err
+        self._record["last_standby"] = {
+            "at": dt_util.utcnow().isoformat(),
+            "outcome": "switched to standby" if done else "skipped: something else shows",
+        }
+        return None

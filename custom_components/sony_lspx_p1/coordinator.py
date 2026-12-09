@@ -237,6 +237,8 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         self.clock: ClockSync | None = None
         # Settings of the projector's HTTP API, through the Bluetooth tunnel too (experimental).
         self.web_settings: WebSettingsCoordinator | None = None
+        # What the "Standby when HDMI has no signal" select recorded, for diagnostics (select.py).
+        self.hdmi_standby: dict[str, Any] = {}
         # The last frame of each kind of notification since a poll last saw power or the source change, so that a
         # projector repeating itself cannot set off poll after poll.
         self._notified: dict[int, tuple[int, bytes]] = {}
@@ -836,7 +838,14 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         # Also when the poll failed (the entities unavailable) or was skipped for a shutdown.
         self.async_update_listeners()
 
-    async def async_set_power(self, on: bool, *, unless_on: bool = False) -> None:
+    async def async_set_power(
+        self, on: bool, *, unless_on: bool = False, only_if: Callable[[], bool] | None = None
+    ) -> bool:
+        """Switch on or to standby; False if skipped (``unless_on``, or ``only_if`` false once it is this one's turn).
+
+        Both are checked after a source switch or other holder of _switching is done, with what it left.
+        """
+
         def apply(state: ProjectorState, _result: Any) -> None:
             state.power = on
 
@@ -856,11 +865,13 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
             self._warn_source_dropped_in_standby()
         async with self._switching:
             skip = unless_on and self.data is not None and self.data.power  # switched on while this waited
+            skip = skip or (only_if is not None and not only_if())
             if not skip:
                 with self._own_switch():
                     await self.async_command(lambda: self.client.set_power(on), apply, before_apply=follow_startup)
         # Also when skipped: switched on another way (seen by a poll), nothing may have scheduled them.
         self._schedule_settle_refreshes()
+        return not skip
 
     @property
     def weather_poster_shown(self) -> bool:
