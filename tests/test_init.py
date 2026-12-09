@@ -167,7 +167,7 @@ async def test_hdmi_status_and_inactivity(
     await loaded.runtime_data.async_refresh()
     assert hass.states.get(hdmi).state == "off"
 
-    switch = "switch.lspx_p1_1a2b_standby_after_inactivity"
+    switch = "switch.lspx_p1_1a2b_standby_when_idle_in_the_dark"
     assert hass.states.get(switch).state == STATE_ON
     await hass.services.async_call("switch", "turn_off", {ATTR_ENTITY_ID: switch}, blocking=True)
     assert projector.auto_standby == [3, 0, 0]

@@ -163,7 +163,7 @@
         "name": "限制添加智能手机"
       },
       "standby_after_inactivity": {
-        "name": "闲置后待机"
+        "name": "在黑暗中闲置时待机"
       },
       "switch_on_timer": {
         "name": "定时开机"

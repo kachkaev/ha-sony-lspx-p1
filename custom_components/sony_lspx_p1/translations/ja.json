@@ -163,7 +163,7 @@
         "name": "スマートフォンの追加を制限"
       },
       "standby_after_inactivity": {
-        "name": "無操作時にスタンバイ"
+        "name": "暗所で無操作時にスタンバイ"
       },
       "switch_on_timer": {
         "name": "時間を指定してON"

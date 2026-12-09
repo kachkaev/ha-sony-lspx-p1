@@ -163,7 +163,7 @@
         "name": "Restrict adding smartphones"
       },
       "standby_after_inactivity": {
-        "name": "Standby after inactivity"
+        "name": "Standby when idle in the dark"
       },
       "switch_on_timer": {
         "name": "Switch on at a set time"
