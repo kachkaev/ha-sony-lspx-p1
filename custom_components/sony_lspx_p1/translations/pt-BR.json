@@ -163,7 +163,7 @@
         "name": "Restringir a adição de smartphones"
       },
       "standby_after_inactivity": {
-        "name": "Espera se inativo no escuro"
+        "name": "Espera por inatividade no escuro"
       },
       "switch_on_timer": {
         "name": "Ligar em um horário definido"
