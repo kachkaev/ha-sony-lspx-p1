@@ -1,0 +1,197 @@
+"""Standby when HDMI has no signal: kept by Home Assistant, which switches the projector to standby itself."""
+
+from __future__ import annotations
+
+import logging
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from bleak.exc import BleakError
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION, STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, mock_restore_cache
+
+from custom_components.sony_lspx_p1.protocol import AppState
+from custom_components.sony_lspx_p1.select import HDMI_STANDBY_RETRY
+
+from .fake_projector import FakeProjector
+
+pytestmark = pytest.mark.usefixtures("mock_bluetooth", "mock_ble_lookup", "fake_connection")
+
+SELECT = "select.lspx_p1_1a2b_standby_when_hdmi_has_no_signal"
+MP = "media_player.lspx_p1_1a2b"
+ON = 0x10
+NO_SIGNAL = [1, 2]
+UNPLUGGED = [1, 1]
+CONNECTED = [1, 4]
+
+
+@pytest.fixture
+async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry):
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+    yield config_entry
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def _after(hass: HomeAssistant, minutes: float) -> None:
+    """Fire what is due this long from now (Home Assistant's timers count from the real time, not earlier jumps)."""
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=minutes))
+    await hass.async_block_till_done()
+
+
+async def _select(hass: HomeAssistant, option: str) -> None:
+    await hass.services.async_call(
+        "select", "select_option", {ATTR_ENTITY_ID: SELECT, ATTR_OPTION: option}, blocking=True
+    )
+
+
+async def _show(loaded: MockConfigEntry, projector: FakeProjector, hdmi: list[int]) -> None:
+    projector.hdmi = hdmi
+    await loaded.runtime_data.async_refresh()
+
+
+async def test_off_by_default(hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector) -> None:
+    state = hass.states.get(SELECT)
+    assert state.state == "off"
+    assert state.attributes["options"] == ["off", "5_min", "15_min", "30_min", "60_min"]
+    await _show(loaded, projector, NO_SIGNAL)
+    await _after(hass, 120)
+    assert projector.power == ON
+
+
+async def test_standby_after_the_delay_without_a_picture(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, "custom_components.sony_lspx_p1.select")
+    await _select(hass, "5_min")
+    assert hass.states.get(SELECT).state == "5_min"
+    await _after(hass, 10)
+    assert projector.power == ON  # a picture all along
+    await _show(loaded, projector, NO_SIGNAL)
+    await _after(hass, 4)
+    assert projector.power == ON
+    await _after(hass, 5)
+    assert projector.power != ON
+    assert hass.states.get(MP).state == "off"
+    assert "HDMI has had no picture for 5 minutes: switching to standby" in caplog.text
+
+
+@pytest.mark.parametrize("hdmi", [UNPLUGGED, [1, 0], [0, 0]], ids=["unplugged", "disconnected", "not set up"])
+async def test_other_statuses_without_a_picture(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector, hdmi: list[int]
+) -> None:
+    await _select(hass, "15_min")
+    await _show(loaded, projector, hdmi)
+    await _after(hass, 15)
+    assert projector.power != ON
+
+
+async def test_a_picture_meanwhile_counts_again(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
+) -> None:
+    await _select(hass, "5_min")
+    await _show(loaded, projector, NO_SIGNAL)
+    await _show(loaded, projector, CONNECTED)
+    await _after(hass, 10)
+    assert projector.power == ON  # the count stopped
+    await _show(loaded, projector, UNPLUGGED)
+    await _after(hass, 4)
+    assert projector.power == ON
+    await _after(hass, 5)
+    assert projector.power != ON
+
+
+async def test_only_while_hdmi_shows(hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector) -> None:
+    await _select(hass, "5_min")
+    projector.app_state, projector.poster = AppState.POSTER, 1
+    await _show(loaded, projector, NO_SIGNAL)
+    await _after(hass, 30)
+    assert projector.power == ON
+
+
+async def test_changing_the_option_counts_again(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
+) -> None:
+    await _select(hass, "5_min")
+    await _show(loaded, projector, NO_SIGNAL)
+    await _select(hass, "30_min")
+    await _after(hass, 29)
+    assert projector.power == ON
+    await _after(hass, 30)
+    assert projector.power != ON
+
+
+async def test_switching_it_off_stops_the_count(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
+) -> None:
+    await _select(hass, "5_min")
+    await _show(loaded, projector, NO_SIGNAL)
+    await _select(hass, "off")
+    await _after(hass, 60)
+    assert projector.power == ON
+
+
+async def test_failed_polls_stop_the_count_and_keep_the_setting(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
+) -> None:
+    await _select(hass, "5_min")
+    coordinator = loaded.runtime_data
+    await _show(loaded, projector, NO_SIGNAL)
+    with patch.object(coordinator.client, "read_state", side_effect=BleakError("gone")):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(MP).state == STATE_UNAVAILABLE
+        assert hass.states.get(SELECT).state == "5_min"  # Home Assistant's own setting, still changeable
+        await _select(hass, "15_min")
+        await _after(hass, 15)
+    assert projector.power == ON  # the count stopped
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success
+    await _after(hass, 14)
+    assert projector.power == ON  # counted from the poll that got through
+    await _after(hass, 15)
+    assert projector.power != ON
+
+
+async def test_a_failed_standby_is_tried_again(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector, caplog: pytest.LogCaptureFixture
+) -> None:
+    await _select(hass, "5_min")
+    coordinator = loaded.runtime_data
+    await _show(loaded, projector, NO_SIGNAL)
+    with patch.object(coordinator, "async_set_power", AsyncMock(side_effect=HomeAssistantError("busy"))) as failing:
+        await _after(hass, 5)
+        assert failing.await_count == 1
+    assert "could not switch to standby: busy" in caplog.text
+    await _after(hass, HDMI_STANDBY_RETRY / 60)
+    assert projector.power != ON
+
+
+async def test_a_standby_meanwhile_is_not_sent_again(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
+) -> None:
+    await _select(hass, "5_min")
+    coordinator = loaded.runtime_data
+    await _show(loaded, projector, NO_SIGNAL)
+    await coordinator.async_set_power(False)
+    with patch.object(coordinator, "async_set_power", AsyncMock()) as set_power:
+        await _after(hass, 10)
+    set_power.assert_not_awaited()
+
+
+async def test_the_setting_is_restored(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
+    mock_restore_cache(hass, [State(SELECT, "30_min")])
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.states.get(SELECT).state == "30_min"
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()

@@ -96,6 +96,16 @@
           "last_mode": "Ostatnio wyświetlany tryb",
           "poster": "Plakat"
         }
+      },
+      "hdmi_standby": {
+        "name": "Czuwanie bez sygnału HDMI",
+        "state": {
+          "off": "Wyłączone",
+          "5_min": "Po 5 minutach",
+          "15_min": "Po 15 minutach",
+          "30_min": "Po 30 minutach",
+          "60_min": "Po 1 godzinie"
+        }
       }
     },
     "sensor": {

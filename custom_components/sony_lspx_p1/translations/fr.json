@@ -96,6 +96,16 @@
           "last_mode": "Dernier mode affiché",
           "poster": "Poster"
         }
+      },
+      "hdmi_standby": {
+        "name": "Veille sans signal HDMI",
+        "state": {
+          "off": "Désactivé",
+          "5_min": "Après 5 minutes",
+          "15_min": "Après 15 minutes",
+          "30_min": "Après 30 minutes",
+          "60_min": "Après 1 heure"
+        }
       }
     },
     "sensor": {
