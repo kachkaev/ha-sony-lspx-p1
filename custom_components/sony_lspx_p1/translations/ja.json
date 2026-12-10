@@ -98,7 +98,7 @@
         }
       },
       "hdmi_standby": {
-        "name": "HDMI 信号なしでスタンバイ",
+        "name": "HDMI 無信号時にスタンバイ",
         "state": {
           "off": "オフ",
           "5_min": "5 分後",

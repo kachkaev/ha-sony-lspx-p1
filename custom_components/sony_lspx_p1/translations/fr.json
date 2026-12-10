@@ -98,7 +98,7 @@
         }
       },
       "hdmi_standby": {
-        "name": "Veille sans signal HDMI",
+        "name": "Mise en veille sans signal HDMI",
         "state": {
           "off": "Désactivé",
           "5_min": "Après 5 minutes",

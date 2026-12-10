@@ -864,14 +864,15 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
             self._pending_source = None  # chosen in standby, waiting for the main board
             self._warn_source_dropped_in_standby()
         async with self._switching:
-            skip = unless_on and self.data is not None and self.data.power  # switched on while this waited
-            skip = skip or (only_if is not None and not only_if())
-            if not skip:
+            on_already = unless_on and self.data is not None and self.data.power  # switched on while this waited
+            unwanted = not on_already and only_if is not None and not only_if()
+            if not (on_already or unwanted):
                 with self._own_switch():
                     await self.async_command(lambda: self.client.set_power(on), apply, before_apply=follow_startup)
-        # Also when skipped: switched on another way (seen by a poll), nothing may have scheduled them.
-        self._schedule_settle_refreshes()
-        return not skip
+        if not unwanted:
+            # Also when on already: switched on another way (seen by a poll), nothing may have scheduled them.
+            self._schedule_settle_refreshes()
+        return not (on_already or unwanted)
 
     @property
     def weather_poster_shown(self) -> bool:

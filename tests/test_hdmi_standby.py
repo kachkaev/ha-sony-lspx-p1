@@ -13,6 +13,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed, mock_restore_cache
 from pytest_homeassistant_custom_component.components.diagnostics import get_diagnostics_for_config_entry
@@ -153,6 +154,7 @@ async def test_a_failed_poll_stops_the_count(
         await coordinator.async_refresh()
         await hass.async_block_till_done()
         assert hass.states.get(MP).state == STATE_UNAVAILABLE
+        assert coordinator.hdmi_standby["counting_since"] is None
         await _after(hass, 10)
     assert projector.power == ON
     await coordinator.async_refresh()
@@ -225,6 +227,38 @@ async def test_a_source_shown_meanwhile_is_kept(
     await _after(hass, 5)
     assert projector.power == ON
     assert hass.states.get(MP).attributes["source"] != "HDMI"  # the poll before the standby saw it
+
+
+async def test_a_source_shown_by_the_time_up_poll_is_recorded(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
+) -> None:
+    await _select(hass, "5_min")
+    coordinator = loaded.runtime_data
+    await _show(loaded, projector, NO_SIGNAL)
+    projector.hdmi = CONNECTED  # plugged in again: no poll has seen it
+    await _after(hass, 5)
+    assert projector.power == ON
+    assert coordinator.hdmi_standby["last_standby"]["outcome"].startswith("skipped: no longer wanted")
+
+
+@pytest.mark.parametrize("option", ["off", "60_min"])
+async def test_an_option_chosen_while_the_link_is_busy_wins(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector, option: str
+) -> None:
+    await _select(hass, "5_min")
+    coordinator = loaded.runtime_data
+    await _show(loaded, projector, NO_SIGNAL)
+    async with coordinator._switching:  # a source switch or tunnel request under way: the standby waits for it
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
+        for _ in range(20):
+            await asyncio.sleep(0)
+        await _select(hass, option)
+    await hass.async_block_till_done()
+    assert projector.power == ON
+    record = coordinator.hdmi_standby
+    assert record["last_standby"]["outcome"].startswith("skipped: no longer wanted")
+    if option == "60_min":
+        assert record["counting_since"] is not None  # counted again with the new delay
 
 
 async def test_power_only_if_still_wanted_once_the_link_is_free(
@@ -325,3 +359,33 @@ async def test_an_unknown_restored_state_is_off(hass: HomeAssistant, config_entr
     assert hass.states.get(SELECT).state == "off"
     assert await hass.config_entries.async_unload(config_entry.entry_id)
     await hass.async_block_till_done()
+
+
+async def test_a_restored_setting_counts_from_setup(
+    hass: HomeAssistant, config_entry: MockConfigEntry, projector: FakeProjector
+) -> None:
+    mock_restore_cache(hass, [State(SELECT, "5_min")])
+    projector.hdmi = NO_SIGNAL
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    await _after(hass, 4)
+    assert projector.power == ON
+    await _after(hass, 5)
+    assert projector.power != ON
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_still_works_after_its_entity_id_is_changed(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
+) -> None:
+    renamed = "select.renamed_hdmi_standby"
+    er.async_get(hass).async_update_entity(SELECT, new_entity_id=renamed)
+    await hass.async_block_till_done()
+    await hass.services.async_call(
+        "select", "select_option", {ATTR_ENTITY_ID: renamed, ATTR_OPTION: "5_min"}, blocking=True
+    )
+    await _show(loaded, projector, NO_SIGNAL)
+    await _after(hass, 5)
+    assert projector.power != ON
