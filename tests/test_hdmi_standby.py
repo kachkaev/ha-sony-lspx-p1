@@ -250,8 +250,11 @@ async def test_an_option_chosen_while_the_link_is_busy_wins(
     await _show(loaded, projector, NO_SIGNAL)
     async with coordinator._switching:  # a source switch or tunnel request under way: the standby waits for it
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
-        for _ in range(20):
-            await asyncio.sleep(0)
+        for _ in range(200):  # until the poll at time-up is done and the standby waits for the link
+            if coordinator._switching._waiters:
+                break
+            await asyncio.sleep(0.001)
+        assert coordinator._switching._waiters
         await _select(hass, option)
     await hass.async_block_till_done()
     assert projector.power == ON

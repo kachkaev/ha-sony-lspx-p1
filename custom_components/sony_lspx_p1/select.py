@@ -282,6 +282,7 @@ class LSPXHdmiStandbySelect(LSPXEntity, SelectEntity, RestoreEntity):
         """Poll, then switch to standby if it is still wanted; the error if it failed."""
         coordinator = self.coordinator
         done = False
+        outcome = "failed"  # also if cancelled (at shutdown)
         try:
             await coordinator.async_refresh()  # what it shows now, not up to a minute ago
             if self._wanted():
@@ -293,7 +294,6 @@ class LSPXHdmiStandbySelect(LSPXEntity, SelectEntity, RestoreEntity):
                 # Checked again once a source switch that holds the link is done: a source chosen meanwhile wins.
                 done = await coordinator.async_set_power(False, only_if=self._wanted)
         except HomeAssistantError as err:
-            outcome = "failed"
             return err
         else:
             if done:
