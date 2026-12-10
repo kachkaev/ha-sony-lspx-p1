@@ -96,6 +96,16 @@
           "last_mode": "Laatst getoonde modus",
           "poster": "Poster"
         }
+      },
+      "hdmi_standby": {
+        "name": "Stand-by zonder HDMI-signaal",
+        "state": {
+          "off": "Nooit",
+          "5_min": "Na 5 minuten",
+          "15_min": "Na 15 minuten",
+          "30_min": "Na 30 minuten",
+          "60_min": "Na 1 uur"
+        }
       }
     },
     "sensor": {

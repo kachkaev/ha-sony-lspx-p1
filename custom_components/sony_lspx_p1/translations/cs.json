@@ -96,6 +96,16 @@
           "last_mode": "Naposledy zobrazený režim",
           "poster": "Plakát"
         }
+      },
+      "hdmi_standby": {
+        "name": "Pohotovost bez signálu HDMI",
+        "state": {
+          "off": "Nikdy",
+          "5_min": "Po 5 minutách",
+          "15_min": "Po 15 minutách",
+          "30_min": "Po 30 minutách",
+          "60_min": "Po 1 hodině"
+        }
       }
     },
     "sensor": {

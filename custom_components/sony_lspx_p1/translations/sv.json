@@ -96,6 +96,16 @@
           "last_mode": "Senast visade läge",
           "poster": "Affisch"
         }
+      },
+      "hdmi_standby": {
+        "name": "Viloläge utan HDMI-signal",
+        "state": {
+          "off": "Aldrig",
+          "5_min": "Efter 5 minuter",
+          "15_min": "Efter 15 minuter",
+          "30_min": "Efter 30 minuter",
+          "60_min": "Efter 1 timme"
+        }
       }
     },
     "sensor": {
