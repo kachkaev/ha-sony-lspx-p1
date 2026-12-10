@@ -100,7 +100,7 @@
       "hdmi_standby": {
         "name": "Standby when HDMI has no signal",
         "state": {
-          "off": "Off",
+          "off": "Never",
           "5_min": "After 5 minutes",
           "15_min": "After 15 minutes",
           "30_min": "After 30 minutes",

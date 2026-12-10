@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from datetime import timedelta
 from unittest.mock import AsyncMock, PropertyMock, patch
@@ -248,7 +249,10 @@ async def test_an_option_chosen_while_the_link_is_busy_wins(
     await _select(hass, "5_min")
     coordinator = loaded.runtime_data
     await _show(loaded, projector, NO_SIGNAL)
+    stack = contextlib.ExitStack()
     async with coordinator._switching:  # a source switch or tunnel request under way: the standby waits for it
+        # The poll at time-up is not what this is about (and the time jump can drop the fake link): it sees the same.
+        stack.enter_context(patch.object(coordinator, "async_refresh", AsyncMock()))
         async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=5))
         for _ in range(200):  # until the poll at time-up is done and the standby waits for the link
             if coordinator._switching._waiters:
@@ -257,6 +261,7 @@ async def test_an_option_chosen_while_the_link_is_busy_wins(
         assert coordinator._switching._waiters
         await _select(hass, option)
     await hass.async_block_till_done()
+    stack.close()
     assert projector.power == ON
     record = coordinator.hdmi_standby
     assert record["last_standby"]["outcome"].startswith("skipped: no longer wanted")

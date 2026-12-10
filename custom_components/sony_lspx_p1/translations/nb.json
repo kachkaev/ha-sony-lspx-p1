@@ -100,7 +100,7 @@
       "hdmi_standby": {
         "name": "Hvilemodus uten HDMI-signal",
         "state": {
-          "off": "Av",
+          "off": "Aldri",
           "5_min": "Etter 5 minutter",
           "15_min": "Etter 15 minutter",
           "30_min": "Etter 30 minutter",

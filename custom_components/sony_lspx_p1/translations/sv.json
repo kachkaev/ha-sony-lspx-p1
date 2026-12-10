@@ -100,7 +100,7 @@
       "hdmi_standby": {
         "name": "Viloläge utan HDMI-signal",
         "state": {
-          "off": "Av",
+          "off": "Aldrig",
           "5_min": "Efter 5 minuter",
           "15_min": "Efter 15 minuter",
           "30_min": "Efter 30 minuter",

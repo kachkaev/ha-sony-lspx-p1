@@ -100,7 +100,7 @@
       "hdmi_standby": {
         "name": "Stand-by zonder HDMI-signaal",
         "state": {
-          "off": "Uit",
+          "off": "Nooit",
           "5_min": "Na 5 minuten",
           "15_min": "Na 15 minuten",
           "30_min": "Na 30 minuten",
