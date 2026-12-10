@@ -173,7 +173,7 @@
         "name": "Omezit přidávání chytrých telefonů"
       },
       "standby_after_inactivity": {
-        "name": "Pohotovost po nečinnosti"
+        "name": "Pohotovost při nečinnosti ve tmě"
       },
       "switch_on_timer": {
         "name": "Zapnout v nastavený čas"

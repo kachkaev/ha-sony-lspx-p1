@@ -173,7 +173,7 @@
         "name": "Limita l’aggiunta di smartphone"
       },
       "standby_after_inactivity": {
-        "name": "Standby dopo inattività"
+        "name": "Standby se inattivo al buio"
       },
       "switch_on_timer": {
         "name": "Accensione a un’ora fissa"

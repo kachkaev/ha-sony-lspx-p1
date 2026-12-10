@@ -173,7 +173,7 @@
         "name": "Restringir la adición de smartphones"
       },
       "standby_after_inactivity": {
-        "name": "En espera tras inactividad"
+        "name": "En espera por inactividad a oscuras"
       },
       "switch_on_timer": {
         "name": "Encendido a una hora fija"

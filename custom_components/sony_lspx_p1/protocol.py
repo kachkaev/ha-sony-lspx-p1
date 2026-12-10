@@ -238,7 +238,7 @@ class AutoStandby(IntFlag):
 
 # Byte positions in GET/SET_AUTO_STANDBY.
 AUTO_STANDBY_PHONE = 0  # when the smartphone moves away / comes close
-AUTO_STANDBY_INACTIVITY = 1  # after a while in the dark without interaction
+AUTO_STANDBY_INACTIVITY = 1  # in poster mode, after 20 minutes in the dark without being operated
 AUTO_STANDBY_TIMER = 2  # at a set time
 
 
