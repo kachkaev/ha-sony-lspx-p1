@@ -163,7 +163,7 @@
         "name": "Ogranicz dodawanie smartfonów"
       },
       "standby_after_inactivity": {
-        "name": "Czuwanie po bezczynności"
+        "name": "Czuwanie przy bezczynności w ciemności"
       },
       "switch_on_timer": {
         "name": "Włączanie o ustalonej godzinie"

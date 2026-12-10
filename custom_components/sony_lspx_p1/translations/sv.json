@@ -163,7 +163,7 @@
         "name": "Begränsa att lägga till smartphones"
       },
       "standby_after_inactivity": {
-        "name": "Viloläge vid inaktivitet"
+        "name": "Viloläge vid inaktivitet i mörker"
       },
       "switch_on_timer": {
         "name": "Slå på vid en viss tid"

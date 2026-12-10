@@ -163,7 +163,7 @@
         "name": "Restreindre l’ajout de smartphones"
       },
       "standby_after_inactivity": {
-        "name": "Veille après inactivité"
+        "name": "Mise en veille si inactif dans le noir"
       },
       "switch_on_timer": {
         "name": "Mise en marche à heure fixe"

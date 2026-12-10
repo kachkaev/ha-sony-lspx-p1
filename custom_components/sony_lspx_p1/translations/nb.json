@@ -163,7 +163,7 @@
         "name": "Begrens å legge til smarttelefoner"
       },
       "standby_after_inactivity": {
-        "name": "Hvilemodus ved inaktivitet"
+        "name": "Hvilemodus ved inaktivitet i mørket"
       },
       "switch_on_timer": {
         "name": "Slå på til et bestemt tidspunkt"
