@@ -1,8 +1,8 @@
 name: Scheduled
 
 # Tests and Validate run on every push and pull request. Once a month, this runs them for what changes without a
-# commit: a new release of Home Assistant (or of bleak, habluetooth, ruff, mypy...) breaking the tests that install the
-# latest one, and new hassfest or Marketplace validation rules. Not the minimum-Home-Assistant tests: they keep their
+# commit: a new release of Home Assistant (with the versions it pins) or of ruff, mypy... breaking the tests that install
+# the latest one, and new hassfest or Marketplace validation rules. Not the minimum-Home-Assistant tests: they keep their
 # Home Assistant and its pins, and what else drifts there cannot reach users. To run them all by hand, run Tests or
 # Validate (workflow_dispatch).
 on:

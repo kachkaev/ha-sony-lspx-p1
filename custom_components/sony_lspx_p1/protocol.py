@@ -475,12 +475,10 @@ def decode_power(data: bytes) -> bool:
 
 def decode_focus(data: bytes) -> int:
     # Seen as 2 bytes (sint16); the app also accepts a 3-byte form with a leading type byte.
-    value: int
     if len(data) > 2:
-        value = struct.unpack(">h", data[1:3])[0]
-        return value
+        data = data[1:3]
     _need(data, 2, "focus")
-    value = struct.unpack(">h", data[:2])[0]
+    value: int = struct.unpack(">h", data[:2])[0]
     return value
 
 

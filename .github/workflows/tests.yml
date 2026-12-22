@@ -19,6 +19,12 @@ jobs:
         with:
           python-version: "3.14"
       - run: uv pip install -r requirements_test.txt
+      - name: Use the versions this Home Assistant pins
+        # requirements_test.txt leaves the Bluetooth packages unpinned, and their newest releases can be too new for it.
+        run: |
+          ha=$(uv run --no-project python -c 'import homeassistant; print(homeassistant.__path__[0])')
+          uv pip install -r requirements_test.txt -c "$ha/package_constraints.txt"
+          uv pip list | grep -E "^(homeassistant|pytest-homeassistant-custom-component|habluetooth|bleak) "
       - run: uv run --no-project ruff check .
       - run: uv run --no-project ruff format --check .
       - run: uv run --no-project mypy
