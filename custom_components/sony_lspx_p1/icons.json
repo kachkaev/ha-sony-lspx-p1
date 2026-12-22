@@ -49,6 +49,12 @@
       },
       "initial_mode": {
         "default": "mdi:projector-screen-outline"
+      },
+      "hdmi_standby": {
+        "default": "mdi:video-input-hdmi",
+        "state": {
+          "off": "mdi:sleep-off"
+        }
       }
     },
     "sensor": {

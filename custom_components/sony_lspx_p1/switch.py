@@ -1,5 +1,5 @@
-"""Switch entities: the Auto toggles, xLOUD, standby after inactivity, the restriction on adding smartphones and the
-daily timers (experimental, disabled by default)."""
+"""Switch entities: the Auto toggles, xLOUD, standby when idle in the dark, the restriction on adding smartphones
+and the daily timers (experimental, disabled by default)."""
 
 from __future__ import annotations
 
@@ -65,7 +65,8 @@ SWITCHES: tuple[LSPXSwitchDescription, ...] = (
         set_fn=lambda c, v: c.set_restrict_new_controllers(v),
     ),
     # The app's Settings → Startup/Networked Standby settings → "Switch to Networked Standby after
-    # inactivity": the screen goes off after a while in the dark without interaction.
+    # inactivity": in poster mode, standby after 20 minutes in a dark room without being operated (Sony's help guide).
+    # Named after that condition, as "after inactivity" alone reads as if HDMI were covered too.
     LSPXSwitchDescription(
         key="standby_after_inactivity",
         translation_key="standby_after_inactivity",

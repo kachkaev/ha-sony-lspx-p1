@@ -51,6 +51,8 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: LSPXCon
     if coordinator.web_settings is not None:
         # Recorded as they were read or written; errors may carry Bluetooth addresses, as the clock's do.
         diagnostics["settings"] = scrub(coordinator.web_settings.diagnostics(), coordinator.client.address)
+    # Recorded by the "Standby when HDMI has no signal" select as things happen; its error may carry addresses too.
+    diagnostics["hdmi_standby"] = scrub(dict(coordinator.hdmi_standby), coordinator.client.address)
     if coordinator.weather is not None:
         diagnostics["weather"] = {
             **coordinator.weather.diagnostics(),

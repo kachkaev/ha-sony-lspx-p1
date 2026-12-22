@@ -96,6 +96,16 @@
           "last_mode": "上次显示的模式",
           "poster": "海报"
         }
+      },
+      "hdmi_standby": {
+        "name": "无 HDMI 信号时待机",
+        "state": {
+          "off": "从不",
+          "5_min": "5 分钟后",
+          "15_min": "15 分钟后",
+          "30_min": "30 分钟后",
+          "60_min": "1 小时后"
+        }
       }
     },
     "sensor": {
@@ -163,7 +173,7 @@
         "name": "限制添加智能手机"
       },
       "standby_after_inactivity": {
-        "name": "闲置后待机"
+        "name": "黑暗中闲置时待机"
       },
       "switch_on_timer": {
         "name": "定时开机"
