@@ -16,15 +16,12 @@ from homeassistant.components import bluetooth
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
 from . import tunnel
-from .bluez_agent import bluez_bonds
 from .client import (
-    LINK_DROPS_BEFORE_REMOVAL,
     POLL_LINGER,
     REDRAW_POSTER,
     ControllerNotFoundError,
@@ -40,13 +37,13 @@ from .client import (
     main_board_starting,
 )
 from .const import DOMAIN, POWER_SETTLE_REFRESH_DELAYS, UPDATE_INTERVAL
-from .link_status import LOW_BATTERY, LinkStatus, Observation, classify
+from .link_health import LinkHealth
+from .link_status import LinkStatus
 from .protocol import (
     POSTER_NAMES,
     AppState,
     BondCommandFailed,
     BondOp,
-    ChargeState,
     CommandRejected,
     Controller,
     ErrorCode,
@@ -89,30 +86,6 @@ WARMUP_RETRY_DELAY = 1.0
 # A source chosen in standby is applied once a poll sees the projector on and its main board up, if that happens
 # this soon.
 PENDING_SOURCE_TIMEOUT = STARTUP_TIMEOUT + 30.0
-# A stuck internal link makes every poll time out until RESET is pressed. A few busy polls in a row
-# (about five minutes) are not just a slow start-up, so a repair issue then explains the button and offers Restart.
-STUCK_POLLS_BEFORE_ISSUE = 5
-# The projector rejects a controller it does not know (ACCESS_DENIED twice, NotPairedError), and also one that reaches
-# it through a Bluetooth adapter or proxy without the pairing: Home Assistant picks one for each connection attempt,
-# and the next may go through the one that holds it. So pairing again is asked for (reauthentication, which stops the
-# polls) only after this many rejected connections with no successful poll in between (other failed polls do not
-# count, nor do commands).
-REJECTIONS_BEFORE_REAUTH = 2
-# A projector unreachable this long for a reason the user can do something about (another client connected, or
-# connections refused while it is heard) gets a repair issue saying what may be going on (seconds). Not sooner: a
-# phone's app in use for a few minutes is how the projector is meant to be used.
-UNREACHABLE_ISSUE_AFTER = 20 * 60.0
-# Polls in a row whose every try to connect dropped as it was made, while BlueZ holds a bond, before pairing again is
-# asked for (reauthentication, which stops the polls until it is done): the projector then most likely forgot the bond
-# (its entry deleted in Sony's app). Polls are a minute apart, and a good bond at the edge of range drops a try now
-# and then, not every one, poll after poll.
-STALE_BOND_POLLS_BEFORE_REAUTH = 3
-# The statuses with such an issue (one per entry; its translation key follows the status). The first only for a
-# projector last seen on its charger: one on battery may simply have been carried off or switched off.
-UNREACHABLE_ISSUES = {
-    LinkStatus.IN_USE_ELSEWHERE: "projector_in_use_elsewhere",
-    LinkStatus.NOT_ACCEPTING: "projector_not_accepting",
-}
 # Change notifications that make a poll worthwhile (power, and what the projector shows); others are only logged.
 REFRESH_NOTIFICATIONS = frozenset({NotifyOp.POWER, NotifyOp.NET_TOPOLOGY, NotifyOp.APP_STATE})
 # The HDMI status follows a source being plugged in and out within a few seconds (one projector, firmware 3.1.15),
@@ -208,26 +181,14 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         self.changes_notified = 0
         # The latest source chosen (see async_select_source).
         self._source_choice: object | None = None
-        # Polls in a row that timed out with 0xC0. Other failures (out of range, connection errors) say
-        # nothing about the link and leave it as is; only a successful poll resets it.
-        self._busy_polls = 0
-        # Connections in a row the projector rejected (see REJECTIONS_BEFORE_REAUTH).
-        self._rejections = 0
-        self._stuck_issue_id = f"projector_stuck_{entry.entry_id}"
-        self._unreachable_issue_id = f"projector_unreachable_{entry.entry_id}"
-        # The connection sensor's status (None until the first poll ends), since when, and the last poll's error.
-        self.link_status: LinkStatus | None = None
-        self.link_status_since: datetime | None = None
-        # Since when (event loop time) the status has been one of UNREACHABLE_ISSUES, whichever: None while it is not.
-        self._unreachable_since: float | None = None
-        self.link_error: str | None = None
-        self._stale_bond_polls = 0  # in a row (see STALE_BOND_POLLS_BEFORE_REAUTH)
-        # Shutting down: a poll still in flight must not raise an issue or ask to pair again for a gone entry.
-        self._closing = False
-        # The last advertisement any adapter or proxy passed on (Home Assistant forgets a device that goes quiet):
-        # MONOTONIC_TIME and dBm.
-        self._last_heard: tuple[float, int] | None = None
-        self._poll_began_heard_clock = 0.0  # MONOTONIC_TIME when the poll in flight began
+        # The connection sensor's status, the repair issues and when to ask for pairing again.
+        self._link = LinkHealth(
+            hass,
+            entry,
+            client,
+            battery=lambda: self.data.battery if self.data is not None else None,
+            on_change=self.async_update_listeners,
+        )
         # When a poll last read the power (event loop time): the projector answered then. Commands that succeed
         # say less, as the bonding service answers apart from the projector controls.
         self.power_read_at: float | None = None
@@ -375,138 +336,50 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
             }
         )
 
-    def _note_heard(self) -> None:
-        """Keep when the projector was last heard and how strongly, by an adapter or proxy that can connect (a passive
-        one hearing it says nothing about whether Home Assistant could connect): Home Assistant forgets it soon after
-        it goes quiet, maybe before a poll fails."""
-        if (last := bluetooth.async_last_service_info(self.hass, self.client.address, connectable=True)) is not None:
-            self._last_heard = (last.time, last.rssi)
+    @property
+    def link_status(self) -> LinkStatus | None:
+        """The connection sensor's status; None until the first poll ends."""
+        return self._link.status
 
-    def _observe(self, **seen: bool) -> Observation:
-        """What a failed poll saw, with when the projector was last heard and how strongly."""
-        self._note_heard()
-        battery = self.data.battery if self.data is not None else None
-        return Observation(
-            heard_ago=max(0.0, self._poll_began_heard_clock - self._last_heard[0]) if self._last_heard else None,
-            last_signal=self._last_heard[1] if self._last_heard else None,
-            battery_low=battery is not None
-            and battery.level <= LOW_BATTERY
-            and battery.charge_state == ChargeState.ON_BATTERY,
-            **seen,
-        )
+    @property
+    def link_status_since(self) -> datetime | None:
+        return self._link.status_since
 
-    def _set_link_status(self, status: LinkStatus, error: BaseException | str | None = None) -> None:
-        """Keep the connection sensor's status and error, and the repair issue that goes with a lasting status."""
-        if self._closing:
-            return
-        now = asyncio.get_running_loop().time()
-        text = describe_error(error) if isinstance(error, BaseException) else error
-        if (status, text) != (self.link_status, self.link_error):
-            if status != self.link_status:
-                _LOGGER.debug("%s: connection status %s (%s)", self.client.address, status, text)
-                self.link_status_since = dt_util.utcnow()
-            self.link_status, self.link_error = status, text
-            # Failed polls in a row notify no listeners: the sensor is told here (once this poll has ended).
-            self.hass.loop.call_soon(self.async_update_listeners)
-        issue = UNREACHABLE_ISSUES.get(status)
-        battery = self.data.battery if self.data is not None else None
-        if status == LinkStatus.IN_USE_ELSEWHERE and (
-            battery is None or battery.charge_state == ChargeState.ON_BATTERY
-        ):
-            issue = None
-        if issue is None:
-            self._unreachable_since = None
-            ir.async_delete_issue(self.hass, DOMAIN, self._unreachable_issue_id)
-            return
-        if self._unreachable_since is None:
-            self._unreachable_since = now
-        # Updated on every poll past the threshold, so its text follows the status at once.
-        if now - self._unreachable_since >= UNREACHABLE_ISSUE_AFTER:
-            ir.async_create_issue(
-                self.hass,
-                DOMAIN,
-                self._unreachable_issue_id,
-                is_fixable=False,
-                severity=ir.IssueSeverity.WARNING,
-                translation_key=issue,
-                translation_placeholders={"name": self.config_entry.title},
-            )
+    @property
+    def link_error(self) -> str | None:
+        """The last poll's error; None if it reached the projector."""
+        return self._link.error
 
     async def _async_read_state(self) -> ProjectorState:
-        self._poll_began_heard_clock = bluetooth.MONOTONIC_TIME()
-        self._note_heard()
+        self._link.poll_began()
         ble_device = bluetooth.async_ble_device_from_address(self.hass, self.client.address, connectable=True)
         if ble_device is None:
-            self._stale_bond_polls = 0
-            self._set_link_status(
-                classify(self._observe(connect_failed=True)), "no adapter or proxy that can connect hears it lately"
-            )
+            self._link.poll_not_heard()
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="device_not_found")
         self.client.set_ble_device(ble_device)
         try:
             # A start-up is bounded (STARTUP_TIMEOUT): a power read that keeps being rejected fails polls after it.
             state = await self.client.read_state(self.data, starting_up=self._startup is not None)
         except NotPairedError as err:
-            self._stale_bond_polls = 0
-            self._set_link_status(LinkStatus.NOT_PAIRED, err)
-            if self._rejected() and not self._closing:
+            if self._link.poll_rejected(err):
                 raise ConfigEntryAuthFailed(translation_domain=DOMAIN, translation_key="not_paired") from err
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="not_accepted") from err
         except ProjectorBusyError as err:
-            self._stale_bond_polls = 0
-            self._set_link_status(LinkStatus.NOT_RESPONDING, err)
-            self._busy_polls += 1
-            if self._busy_polls == STUCK_POLLS_BEFORE_ISSUE and not self._closing:
-                ir.async_create_issue(
-                    self.hass,
-                    DOMAIN,
-                    self._stuck_issue_id,
-                    is_fixable=True,  # by trying Restart (repairs.py), with RESET as the fallback
-                    severity=ir.IssueSeverity.WARNING,
-                    translation_key="projector_stuck",
-                    translation_placeholders={"name": self.config_entry.title},
-                    data={"entry_id": self.config_entry.entry_id},
-                )
+            self._link.poll_timed_out(err)
             raise UpdateFailed(translation_domain=DOMAIN, translation_key="projector_busy") from err
         except COMMUNICATION_ERRORS as err:
-            # Every try dropped as it was made, while BlueZ holds a bond: the projector forgot it (its entry deleted
-            # in Sony's app), and pairing again removes it (client.STALE_BLUEZ_BOND_ATTEMPT). Which adapter or proxy
-            # the tries went through is not checked: the text matched is BlueZ's (ESPHome proxies word theirs
-            # differently), so they went through this host's adapter.
-            # Read before awaiting: a command may connect meanwhile and reset them.
-            client = self.client
-            failed, out_of_slots, drops = client.connect_failed, client.connect_out_of_slots, client.connect_drops
-            stale_bond = (
-                failed
-                and drops >= LINK_DROPS_BEFORE_REMOVAL
-                and drops == client.connect_tries_failed
-                and bool(await bluez_bonds(client.address))
-            )
-            self._stale_bond_polls = self._stale_bond_polls + 1 if stale_bond else 0
-            # Needs pairing only once it is asked for: before, a good bond at the edge of range may be dropping.
-            seen = self._observe(
-                connect_failed=failed,
-                out_of_slots=out_of_slots,
-                stale_bond=self._stale_bond_polls >= STALE_BOND_POLLS_BEFORE_REAUTH,
-            )
-            self._set_link_status(classify(seen), err)
-            if self._stale_bond_polls >= STALE_BOND_POLLS_BEFORE_REAUTH and not self._closing:
-                self._stale_bond_polls = 0
+            if await self._link.poll_failed(err):
                 raise ConfigEntryAuthFailed(translation_domain=DOMAIN, translation_key="not_paired") from err
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="communication_error",
                 translation_placeholders={"error": str(err) or type(err).__name__},
             ) from err
-        self._rejections = 0
-        self._stale_bond_polls = 0
-        self._set_link_status(LinkStatus.OK)
         # Not when the power read failed and the poll kept the last one (starting up): that is no sign of an answer.
-        if "power" not in state.errors:
+        power_read = "power" not in state.errors
+        if power_read:
             self.power_read_at = asyncio.get_running_loop().time()
-            if self._busy_polls:
-                self._busy_polls = 0
-                ir.async_delete_issue(self.hass, DOMAIN, self._stuck_issue_id)
+        self._link.poll_succeeded(power_read=power_read)
         return state
 
     async def _apply_pending_source(self, pending: tuple[SourceCall, float]) -> None:
@@ -609,7 +482,7 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         try:
             result = await self._through_warmup(func, lock=lock)
         except NotPairedError as err:
-            if self._rejected():
+            if self._link.count_rejection():
                 self.config_entry.async_start_reauth(self.hass)
                 raise HomeAssistantError(translation_domain=DOMAIN, translation_key="not_paired") from err
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="not_accepted") from err
@@ -636,20 +509,6 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         if self.data is not None:
             apply(self.data, result)
             self.async_set_updated_data(self.data)
-
-    def _rejected(self) -> bool:
-        """Count a connection the projector rejected; whether it is time to ask for pairing again.
-
-        Only a successful poll starts the count again: a command that succeeds says less (see ``power_read_at``).
-        """
-        self._rejections += 1
-        _LOGGER.debug(
-            "%s: the projector rejected Home Assistant (%d of %d connections in a row before asking to pair again)",
-            self.client.address,
-            self._rejections,
-            REJECTIONS_BEFORE_REAUTH,
-        )
-        return self._rejections >= REJECTIONS_BEFORE_REAUTH
 
     async def _through_warmup(self, func: Callable[[], Awaitable[Any]], *, lock: asyncio.Lock | None = None) -> Any:
         """Run ``func``, waiting for the projector while it is still starting up after being switched on.
@@ -1157,15 +1016,13 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         await self.async_request_refresh()
 
     async def async_shutdown(self) -> None:
-        self._closing = True
+        self._link.close()
         self.client.set_notification_callback(None)
         for unsub in self._settle_unsubs:
             unsub()
         self._settle_unsubs = []
         self._cancel_hdmi_status_reads()
         self._end_startup()
-        ir.async_delete_issue(self.hass, DOMAIN, self._stuck_issue_id)
-        ir.async_delete_issue(self.hass, DOMAIN, self._unreachable_issue_id)
         await super().async_shutdown()
         # Cuts short a source switch in flight rather than wait up to a minute for its reply.
         await asyncio.shield(self.client.close())

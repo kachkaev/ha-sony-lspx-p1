@@ -25,7 +25,7 @@ from pytest_homeassistant_custom_component.components.diagnostics import get_dia
 
 from custom_components.sony_lspx_p1.client import make_ble_device
 from custom_components.sony_lspx_p1.const import DOMAIN
-from custom_components.sony_lspx_p1.coordinator import STUCK_POLLS_BEFORE_ISSUE
+from custom_components.sony_lspx_p1.link_health import STUCK_POLLS_BEFORE_ISSUE
 from custom_components.sony_lspx_p1.protocol import BondOp, ErrorCode, Op
 from custom_components.sony_lspx_p1.sensor import LSPXSensor
 
