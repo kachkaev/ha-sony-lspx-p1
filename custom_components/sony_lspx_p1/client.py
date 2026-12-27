@@ -1135,7 +1135,8 @@ class LSPXClient:
             try:
                 client = await self._connect()
                 await self._secure(client)
-            except (BleakError, TimeoutError):
+            except (BleakError, TimeoutError, asyncio.CancelledError):
+                # Cancelled too: no idle disconnect is planned here that would end the link.
                 await self._drop()
                 raise
             try:
