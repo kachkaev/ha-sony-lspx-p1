@@ -4,18 +4,18 @@ What cannot be seen from any one file: which module does what, how a poll and a 
 
 ## Layers
 
-Everything is in `custom_components/sony_lspx_p1/`. Each layer imports only those below it (except for type checking); the coordinator also calls the background helpers, which `__init__.py` hands to it.
+Everything is in `custom_components/sony_lspx_p1/`. Each layer imports only those below it (except for type checking); the coordinator also calls the background helpers, which `__init__.py` hands to it (the clock and the web settings always, before the first poll; the Weather poster's only when a weather entity is chosen in the options).
 
 | Layer | Modules | Job |
 | --- | --- | --- |
 | Dashboard card | `frontend/sony-lspx-p1-card.js` | Runs in the browser. Knows only Home Assistant's entities and actions, nothing of the Python code |
-| Entities and actions | `media_player.py`, `number.py`, `select.py`, `switch.py`, `button.py`, `sensor.py`, `time.py` on the bases in `entity.py`; `services.py` | Show the coordinator's state, hand changes to it |
+| Entities and actions | `media_player.py`, `number.py`, `select.py`, `switch.py`, `button.py`, `sensor.py`, `time.py` on the bases in `entity.py`; `hdmi_standby.py` (a select that acts by itself); `services.py` | Show the coordinator's state, hand changes to it |
 | Background helpers | `clock.py`, `weather.py`, `web_settings.py` | Keep the clock, the Weather poster and the settings behind the projector's HTTP API in step, between polls |
-| Coordinator | `coordinator.py`, with `link_status.py` | One per projector. Polls, runs commands in order, follows start-ups, turns failures into Home Assistant errors, repair issues and requests to pair again |
-| Client | `client.py`, with `bluez_agent.py` for pairing on Linux | The Bluetooth link: connects when needed, sends one command at a time, disconnects when idle, pairs |
+| Coordinator | `coordinator.py`, with `link_health.py` and `link_status.py` | One per projector. Polls, runs commands in order, follows start-ups and turns failures into Home Assistant errors. `link_health.py` keeps count of what the polls say of the link and decides on repair issues and on asking to pair again; `link_status.py` guesses why the projector cannot be reached |
+| Client | `client.py`, with `errors.py`, `link_stats.py` (counters for diagnostics) and `bluez_agent.py` (pairing on Linux) | The Bluetooth link: connects when needed, sends one command at a time, disconnects when idle, pairs |
 | Formats | `protocol.py`, `tunnel.py`, `web_api.py` | Bytes and JSON to values and back, with no Bluetooth of their own |
 
-Beside the layers: `__init__.py` puts the parts together and serves the card, `config_flow.py` pairs with a client of its own (when pairing again, it first frees the link of the running one), `repairs.py` offers Restart for a stuck projector, and `diagnostics.py` collects what the others recorded, with `redaction.py`.
+Beside the layers: `__init__.py` puts the parts together and serves the card, `config_flow.py` pairs with a client of its own (when pairing again, it first frees the link of the running one), `repairs.py` offers Restart for a stuck projector, and `diagnostics.py` collects what the others recorded. `const.py` and `redaction.py` (which takes Bluetooth addresses out of texts) serve several layers.
 
 The formats and the client use no Home Assistant APIs, so the command-line tools (`tools/lspx_cli.py`, `tools/at_projector.py`) drive a projector with the same client.
 
@@ -28,7 +28,7 @@ There are three ways to the projector, all over Bluetooth and through the client
 ## A poll
 
 1. Home Assistant's timer calls the coordinator every minute. Polls also follow a power or source change, a start-up that ends and a notification from the projector.
-2. The coordinator looks up the projector's current Bluetooth device and calls `client.read_state()`.
+2. The coordinator looks up the projector's current Bluetooth device, calls `client.read_state()` and tells `link_health.py` how it went.
 3. The client reads the power first, then sends the commands in `STATE_READS` (and those in `STATIC_READS`, until each has been read once), and last asks the bonding service for the restriction on adding smartphones and their list. In standby it skips what a sleeping main board cannot answer. A read the projector rejects leaves only its own field of `ProjectorState` unknown, with the reason in `errors`. The whole poll fails when the power cannot be read (a start-up allows for one rejected then), the link is lost, no reply comes or the projector no longer accepts Home Assistant; a failure of the bonding reads never fails it.
 4. Back in the coordinator, a source chosen in standby is switched to if the projector is now up, and changes made by commands during the poll are applied to the result (below).
 5. The clock and the web settings are told that a poll is done, and may start a background request while the link is still open. The Weather poster listens for updates like an entity does.
@@ -54,7 +54,7 @@ Some changes have their own coordinator method because they take several command
 
 | Guard | Held for | So that |
 | --- | --- | --- |
-| `LSPXClient._lock` | One command, one tunnel request, one pairing attempt or a disconnect | Replies cannot be mixed up |
+| `LSPXClient._lock` | One command (connecting, encrypting the link and a second try included), one tunnel request, one pairing attempt or a disconnect | Replies cannot be mixed up |
 | `LSPXCoordinator._switching` | A source switch, a power change, Restart, a Weather update or a tunnel request | Another of these cannot land between its steps |
 | `LSPXCoordinator._applied` (a log, not a lock) | While any poll is in flight | The poll cannot undo a command that finished meanwhile |
 
@@ -67,13 +67,13 @@ A poll holds neither lock throughout. It takes the client's lock again for every
 **A setting read with a command**
 
 1. `protocol.py`: the opcodes (`Op`), a decoder, a field of `ProjectorState`, and an entry with the same name in `STATE_READS`.
-2. `client.py`: a setter that returns the value read back.
+2. `client.py`: a setter that returns the value read back. `command()` does the rest: it takes the lock, connects, encrypts and plans the disconnect. A new kind of request gets the same from `_secured_link()`.
 3. The platform module: an entity, in most platforms one more description in a table.
 4. Names and icon: `translations/en.json` and the tables in `tools/translations.py` (then run it), and `icons.json`.
-5. `tests/fake_projector.py`: the fake's answer, then a test. `docs/protocol.md`: what is known, and whether a projector was seen doing it. The README's table of entities.
+5. `tests/fake_projector.py`: the fake's answer, then a test (`loaded` in `tests/conftest.py` sets the integration up with the fake). `docs/protocol.md`: what is known, and whether a projector was seen doing it. The README's table of entities.
 
 **A setting behind the HTTP API:** the request in `web_api.py`, the setting in `web_settings.py` (`WebSettings`, `SETTINGS`, `READS`), and an entity based on `LSPXWebEntity`. Only the settings of enabled entities are read.
 
-**A control on the card:** add it to `KEYS`. The card finds an entity by its device and `translation_key`, so renaming a translation key also changes the card. Change values through `_act()`, and put settings that affect each other in one lane (`LANES`). Words that Home Assistant does not translate go into `WORDS`, by hand in every language.
+**A control on the card:** add it to `KEYS` and to the card's markup, and update it in one of the `_refresh…(view)` methods, which `_refresh()` calls on every change. The card finds an entity by its device and `translation_key`, so renaming a translation key also changes the card. Change values through `_act()`, and put settings that affect each other in one lane (`LANES`). Words that Home Assistant does not translate go into `WORDS`, by hand in every language.
 
 **A text:** see the translations skill. Every language file except English is generated.
