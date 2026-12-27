@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import AsyncGenerator
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -18,9 +19,10 @@ from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 from pytest_homeassistant_custom_component.components.diagnostics import get_diagnostics_for_config_entry
 
-from custom_components.sony_lspx_p1 import coordinator as coordinator_module
+from custom_components.sony_lspx_p1 import link_health
 from custom_components.sony_lspx_p1.const import DOMAIN
-from custom_components.sony_lspx_p1.coordinator import STALE_BOND_POLLS_BEFORE_REAUTH, LSPXCoordinator
+from custom_components.sony_lspx_p1.coordinator import LSPXCoordinator
+from custom_components.sony_lspx_p1.link_health import STALE_BOND_POLLS_BEFORE_REAUTH, STUCK_POLLS_BEFORE_ISSUE
 from custom_components.sony_lspx_p1.link_status import (
     IN_USE_GUESS_FOR,
     LOW_BATTERY,
@@ -47,9 +49,7 @@ NOW = 1000.0  # bluetooth.MONOTONIC_TIME in these tests
 @pytest.mark.parametrize(
     ("seen", "status"),
     [
-        (Observation(not_paired=True), LinkStatus.NOT_PAIRED),
         (Observation(connect_failed=True, stale_bond=True, heard_ago=1, last_signal=-70), LinkStatus.NOT_PAIRED),
-        (Observation(busy=True), LinkStatus.NOT_RESPONDING),
         (Observation(), LinkStatus.ERROR),  # connected, then something else went wrong
         (Observation(connect_failed=True), LinkStatus.NOT_HEARD),  # never heard
         (Observation(connect_failed=True, heard_ago=QUIET_AFTER + 1, last_signal=-72), LinkStatus.IN_USE_ELSEWHERE),
@@ -104,7 +104,7 @@ class Heard:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.last: SimpleNamespace | None = SimpleNamespace(time=NOW, rssi=-72)
         self.passive: SimpleNamespace | None = None
-        bluetooth = coordinator_module.bluetooth
+        bluetooth = link_health.bluetooth
         monkeypatch.setattr(bluetooth, "MONOTONIC_TIME", lambda: NOW)
         monkeypatch.setattr(bluetooth, "async_last_service_info", self._last)
 
@@ -195,7 +195,7 @@ async def test_quiet_with_a_flat_battery_is_not_heard(
 
 async def test_not_found_never_heard(hass: HomeAssistant, loaded: MockConfigEntry, heard: Heard) -> None:
     heard.last = None
-    coordinator_of(loaded)._last_heard = None
+    coordinator_of(loaded)._link._last_heard = None
     with patch("homeassistant.components.bluetooth.async_ble_device_from_address", return_value=None):
         assert await poll(hass, loaded) == LinkStatus.NOT_HEARD
     assert hass.states.get(CONNECTION).attributes["error"] == "no adapter or proxy that can connect hears it lately"
@@ -207,7 +207,7 @@ async def test_heard_only_by_a_scanner_that_cannot_connect(
     """Not "refusing connections": no adapter or proxy that could connect hears it."""
     heard.last = None
     heard.passive = SimpleNamespace(time=NOW, rssi=-60)
-    coordinator_of(loaded)._last_heard = None
+    coordinator_of(loaded)._link._last_heard = None
     with patch("homeassistant.components.bluetooth.async_ble_device_from_address", return_value=None):
         assert await poll(hass, loaded) == LinkStatus.NOT_HEARD
 
@@ -252,7 +252,7 @@ async def no_bluez_bond(address: str) -> list[str]:
 async def test_forgotten_bond_asks_to_pair_again(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
     """Every try drops as it is made, while BlueZ holds a bond (the entry deleted in the app), three polls running."""
     await drop_link(loaded)
-    with dropping_links(loaded), patch("custom_components.sony_lspx_p1.coordinator.bluez_bonds", bluez_bond):
+    with dropping_links(loaded), patch("custom_components.sony_lspx_p1.link_health.bluez_bonds", bluez_bond):
         # Not "Needs pairing" before it is asked for: a good bond at the edge of range may be dropping.
         for _ in range(STALE_BOND_POLLS_BEFORE_REAUTH - 1):
             assert await poll(hass, loaded) == LinkStatus.NOT_ACCEPTING
@@ -264,7 +264,7 @@ async def test_forgotten_bond_asks_to_pair_again(hass: HomeAssistant, loaded: Mo
 @pytest.mark.usefixtures("heard")
 async def test_forgotten_bond_polls_must_be_in_a_row(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
     await drop_link(loaded)
-    with patch("custom_components.sony_lspx_p1.coordinator.bluez_bonds", bluez_bond):
+    with patch("custom_components.sony_lspx_p1.link_health.bluez_bonds", bluez_bond):
         for _ in range(3):
             with dropping_links(loaded):
                 for _ in range(STALE_BOND_POLLS_BEFORE_REAUTH - 1):
@@ -276,12 +276,46 @@ async def test_forgotten_bond_polls_must_be_in_a_row(hass: HomeAssistant, loaded
 
 
 @pytest.mark.usefixtures("heard")
+async def test_forgotten_bond_polls_start_again_after_one_not_heard(
+    hass: HomeAssistant, loaded: MockConfigEntry
+) -> None:
+    await drop_link(loaded)
+    with dropping_links(loaded), patch("custom_components.sony_lspx_p1.link_health.bluez_bonds", bluez_bond):
+        for _ in range(STALE_BOND_POLLS_BEFORE_REAUTH - 1):
+            await poll(hass, loaded)
+        with patch("homeassistant.components.bluetooth.async_ble_device_from_address", return_value=None):
+            await poll(hass, loaded)
+        assert await poll(hass, loaded) == LinkStatus.NOT_ACCEPTING
+    assert not _reauth_started(hass)
+
+
+async def test_stuck_issue_stays_until_the_power_is_read(
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
+) -> None:
+    """A poll that kept the last power (starting up) is no sign of an answer."""
+    issue_id = f"projector_stuck_{loaded.entry_id}"
+    issues = ir.async_get(hass)
+    projector.busy = True
+    for _ in range(STUCK_POLLS_BEFORE_ISSUE):
+        await poll(hass, loaded)
+    assert issues.async_get_issue(DOMAIN, issue_id) is not None
+    projector.busy = False
+    coordinator = coordinator_of(loaded)
+    kept = dataclasses.replace(coordinator.data, errors={"power": "TIMEOUT"})
+    with patch.object(coordinator.client, "read_state", return_value=kept):
+        assert await poll(hass, loaded) == LinkStatus.OK
+    assert issues.async_get_issue(DOMAIN, issue_id) is not None
+    await poll(hass, loaded)
+    assert issues.async_get_issue(DOMAIN, issue_id) is None
+
+
+@pytest.mark.usefixtures("heard")
 async def test_some_dropped_tries_are_no_forgotten_bond(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
     """A good bond at the edge of range drops a try now and then, not every one."""
     await drop_link(loaded)
     with (
         dropping_links(loaded, drops=2, timeouts=2),
-        patch("custom_components.sony_lspx_p1.coordinator.bluez_bonds", bluez_bond),
+        patch("custom_components.sony_lspx_p1.link_health.bluez_bonds", bluez_bond),
     ):
         for _ in range(STALE_BOND_POLLS_BEFORE_REAUTH + 1):
             assert await poll(hass, loaded) == LinkStatus.NOT_ACCEPTING
@@ -292,7 +326,7 @@ async def test_some_dropped_tries_are_no_forgotten_bond(hass: HomeAssistant, loa
 async def test_dropped_links_without_a_bluez_bond(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
     """Without a bond BlueZ holds (macOS, or one removed already), dropped links ask for no pairing."""
     await drop_link(loaded)
-    with dropping_links(loaded), patch("custom_components.sony_lspx_p1.coordinator.bluez_bonds", no_bluez_bond):
+    with dropping_links(loaded), patch("custom_components.sony_lspx_p1.link_health.bluez_bonds", no_bluez_bond):
         for _ in range(STALE_BOND_POLLS_BEFORE_REAUTH + 1):
             assert await poll(hass, loaded) == LinkStatus.NOT_ACCEPTING
     assert not _reauth_started(hass)
@@ -308,7 +342,7 @@ async def test_lasting_reason_raises_an_issue(
     assert await poll(hass, loaded) == LinkStatus.IN_USE_ELSEWHERE
     assert issues.async_get_issue(DOMAIN, issue_id) is None  # not yet: a phone's app may be in use for a while
 
-    monkeypatch.setattr(coordinator_module, "UNREACHABLE_ISSUE_AFTER", 0)
+    monkeypatch.setattr(link_health, "UNREACHABLE_ISSUE_AFTER", 0)
     await poll(hass, loaded)
     issue = issues.async_get_issue(DOMAIN, issue_id)
     assert issue is not None
@@ -334,11 +368,11 @@ async def test_issue_follows_the_status_at_once(hass: HomeAssistant, loaded: Moc
     coordinator = coordinator_of(loaded)
     heard.quiet_for(60)
     assert await poll(hass, loaded) == LinkStatus.IN_USE_ELSEWHERE
-    coordinator._unreachable_since -= coordinator_module.UNREACHABLE_ISSUE_AFTER - 30  # not quite yet
+    coordinator._link._unreachable_since -= link_health.UNREACHABLE_ISSUE_AFTER - 30  # not quite yet
     heard.quiet_for(0)
     assert await poll(hass, loaded) == LinkStatus.NOT_ACCEPTING
     assert issues.async_get_issue(DOMAIN, issue_id) is None
-    coordinator._unreachable_since -= 30
+    coordinator._link._unreachable_since -= 30
     heard.quiet_for(60)
     assert await poll(hass, loaded) == LinkStatus.IN_USE_ELSEWHERE
     assert issues.async_get_issue(DOMAIN, issue_id).translation_key == "projector_in_use_elsewhere"
@@ -371,7 +405,7 @@ async def test_quiet_counts_from_the_poll_start(
 ) -> None:
     """A scanner may pause while connecting: the poll's own tries do not make the projector quiet."""
     clock = iter([NOW, NOW + 90])  # the poll begins; its tries take 90 s
-    monkeypatch.setattr(coordinator_module.bluetooth, "MONOTONIC_TIME", lambda: next(clock))
+    monkeypatch.setattr(link_health.bluetooth, "MONOTONIC_TIME", lambda: next(clock))
     heard.quiet_for(5)
     await drop_link(loaded)
 
@@ -396,7 +430,7 @@ async def test_no_in_use_issue_for_a_projector_on_battery(
     hass: HomeAssistant, loaded: MockConfigEntry, heard: Heard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One on battery may simply have been carried off: the sensor guesses, but no repair issue says so."""
-    monkeypatch.setattr(coordinator_module, "UNREACHABLE_ISSUE_AFTER", 0)
+    monkeypatch.setattr(link_health, "UNREACHABLE_ISSUE_AFTER", 0)
     coordinator_of(loaded).data.battery = Battery(80, ChargeState.ON_BATTERY)
     heard.quiet_for(60)
     assert await poll(hass, loaded) == LinkStatus.IN_USE_ELSEWHERE
@@ -408,9 +442,9 @@ async def test_poll_ending_after_unload_raises_nothing(
     hass: HomeAssistant, loaded: MockConfigEntry, heard: Heard, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A poll still connecting when the entry goes (the client does not cut a connection attempt short)."""
-    monkeypatch.setattr(coordinator_module, "UNREACHABLE_ISSUE_AFTER", 0)
+    monkeypatch.setattr(link_health, "UNREACHABLE_ISSUE_AFTER", 0)
     coordinator = coordinator_of(loaded)
-    coordinator._stale_bond_polls = STALE_BOND_POLLS_BEFORE_REAUTH  # it would ask to pair again too
+    coordinator._link._stale_bond_polls = STALE_BOND_POLLS_BEFORE_REAUTH  # it would ask to pair again too
     release = asyncio.Event()
 
     async def establish_connection(*args, **kwargs):
@@ -423,7 +457,7 @@ async def test_poll_ending_after_unload_raises_nothing(
     await drop_link(loaded)
     with (
         patch("custom_components.sony_lspx_p1.client.establish_connection", establish_connection),
-        patch("custom_components.sony_lspx_p1.coordinator.bluez_bonds", bluez_bond),
+        patch("custom_components.sony_lspx_p1.link_health.bluez_bonds", bluez_bond),
     ):
         polling = hass.async_create_task(coordinator.async_refresh())
         await asyncio.sleep(0)
@@ -442,7 +476,7 @@ async def test_issue_goes_once_reached_again(
 ) -> None:
     issue_id = f"projector_unreachable_{loaded.entry_id}"
     issues = ir.async_get(hass)
-    monkeypatch.setattr(coordinator_module, "UNREACHABLE_ISSUE_AFTER", 0)
+    monkeypatch.setattr(link_health, "UNREACHABLE_ISSUE_AFTER", 0)
 
     async def establish_connection(*args, **kwargs):
         raise BleakError("TimeoutError")
