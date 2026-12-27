@@ -1,10 +1,9 @@
 """The projector's HTTP API through its Bluetooth tunnel (service EE001950): framing and sequence.
 
 The official app sends some HTTP requests over Bluetooth instead of Wi-Fi (BleWebApiPassThroughIfs); see "Bluetooth
-tunnel" in docs/protocol.md. Seen on one projector (firmware 3.1.15, 2026-11-24): GET and POST /v1/settings/time
-answered as written up there, every notification echoing the counter (``seq``) of the frame it answers. Nothing else
-was tried: no other path, no DELETE, no errors, no re-polls, no body longer than one read, and the projector was on and
-awake. The settings (web_settings.py) use the same requests for other paths, and DELETE as the app's executor sends it.
+tunnel" in docs/protocol.md, which also records what was seen on a projector: the clock, the timers (with DELETE) and
+the poster settings worked, on one that was on and showing a poster. Not recorded: an error notification, a re-poll,
+whether a long body came in several chunks, or an answer in standby or over HDMI.
 
 No Bluetooth or Home Assistant dependencies: the client (client.py) supplies the link.
 """
@@ -33,7 +32,7 @@ STEP_TIMEOUT = 8.0
 RETRY_DELAY = 1.0
 RETRY_LIMIT = 5
 # A reply to the clock is 64 bytes; the list of timers, about 130 bytes an entry, 14 entries for the app's two daily
-# timers (never seen). Anything far longer is not a reply to a request sent here. A long reply in small chunks may
+# timers. Anything far longer is not a reply to a request sent here. A long reply in small chunks may
 # not fit in the client's TUNNEL_TIMEOUT either, which then bounds it first.
 MAX_BODY = 16384
 
@@ -45,7 +44,8 @@ _LOGGER = logging.getLogger(__name__)
 class Method(enum.Enum):
     """The control point ops of each HTTP method: (write request, read response, read response body).
 
-    DELETE was never sent through the tunnel: built as the app's executor builds it, like a GET.
+    DELETE is built as the app's executor builds it, like a GET. Only timers are deleted here, for which the app has no
+    tunnel route.
     """
 
     GET = (0x50, 0x52, 0x53)

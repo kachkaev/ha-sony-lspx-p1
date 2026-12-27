@@ -143,7 +143,7 @@ class ScriptedConsole:
 
 
 class FakeTunnel:
-    """The projector's clock behind the Bluetooth tunnel (never tried on a real one), as docs/protocol.md has it."""
+    """The projector's clock behind the Bluetooth tunnel, as docs/protocol.md has it."""
 
     def __init__(self, offset: int = -300) -> None:
         self.offset = offset  # the projector's clock minus this computer's local time, in seconds

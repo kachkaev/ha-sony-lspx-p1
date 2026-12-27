@@ -53,9 +53,9 @@ from sony_lspx_p1.protocol import (
 )
 
 CONTROLLER_COMMANDS = {
-    "remove": 'remove an entry from "Smartphones added" (not yet tried on a real projector)',
-    "block": "block an entry: it stays in the list but cannot control the projector (not yet tried)",
-    "allow": "allow a blocked entry again (not yet tried)",
+    "remove": 'remove an entry from "Smartphones added"',
+    "block": "block an entry: it stays in the list but cannot control the projector",
+    "allow": "allow a blocked entry again",
 }
 
 SETTERS = {
@@ -202,7 +202,7 @@ async def main(
         help="then show the Weather poster again, as Home Assistant does (if it shows): the poster Home Assistant"
         " shows in between, briefly",
     )
-    rb = sub.add_parser("reboot", help="restart the projector (not yet tried on a real one)")
+    rb = sub.add_parser("reboot", help="restart the projector")
     rb.add_argument("--watch", type=float, default=180, help="seconds to wait for the projector to answer again")
     pr = sub.add_parser(
         "probe", help="run every read-only command in turn (" + ", ".join(c[0] for c in PROBE_COMMANDS) + ")"

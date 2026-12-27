@@ -351,7 +351,7 @@ The integration sends it the same way, also counts no reply within 8 seconds as 
 
 The integration does not use the API over Wi-Fi: its route there, written from this section and never seen to work, was removed ([#66](https://github.com/kachkaev/ha-sony-lspx-p1/issues/66)). The paths and bodies below also go through the [Bluetooth tunnel](#bluetooth-tunnel), which it does use.
 
-From the official app (`lspxsdk/web/RowAPI.java`, `RowSettingsAPI.java`, `lspxsdk/DeviceController.java`, `e0/i.java`); not yet tried over Wi-Fi on a projector (the clock's path was, through the [Bluetooth tunnel](#bluetooth-tunnel)).
+From the official app (`lspxsdk/web/RowAPI.java`, `RowSettingsAPI.java`, `lspxsdk/DeviceController.java`, `e0/i.java`); not yet tried over Wi-Fi on a projector (the paths of the clock, the timers and the two poster settings were, through the [Bluetooth tunnel](#bluetooth-tunnel)).
 
 What one projector reported with no home-network address Home Assistant could reach (firmware 3.1.15, 2026-11-22; topology `16` on posters, `48` on HDMI; that it was not on a home Wi-Fi network at all is inference, Wi-Fi station status `0x0065` was not read): GetHttpEndpoint `0x0064` answered port 80 with the wireless HDMI unit's address (`isWivu`, below), on HDMI and on a clock poster right after leaving HDMI, in one session; in a later one, port 80 with an empty address, on HDMI and on the Weather poster; and once `0x03` during a cold start. HTTP to the wireless HDMI unit's address timed out from Home Assistant (the clock and all three settings over Wi-Fi, 10 s each). So no part of the HTTP API could be tried over Wi-Fi, nor the timers, the poster settings or the clock. On 2026-11-24 it was the same: an empty address on Clock 1 after a cold start, and in a later session (HDMI shown in between) `192.168.8.100` on Clock 1 with topology `16`. The clock's path did work through the [Bluetooth tunnel](#bluetooth-tunnel).
 
@@ -417,7 +417,7 @@ The integration (`web_settings.py`, entities enabled by default, as the app send
 ### Bluetooth tunnel
 
 The app can send the same HTTP requests over Bluetooth, through service `EE001950` (`BleWebApiPassThroughIfs` → `BleControl.webApi{Get,Post,Delete}Sync` → `BleWebApiExecutor`, with `BleWebApiJob`, `HttpApi` and `WebApiCommand`).
-Reconstructed from the app, and tried on one projector for the clock only ([below](#seen-on-a-projector), [#1](https://github.com/kachkaev/ha-sony-lspx-p1/issues/1)): `GET` and `POST /v1/settings/time` worked as written up here. `tools/probes/web_tunnel.py` follows this section byte by byte and prints every frame.
+Reconstructed from the app, and tried on one projector: `GET` and `POST /v1/settings/time` worked frame by frame as written up here ([below](#seen-on-a-projector), [#1](https://github.com/kachkaev/ha-sony-lspx-p1/issues/1)), and through the integration also the [timers](#timers-seen-on-a-projector), `DELETE` included, and the [poster settings](#poster-settings). `tools/probes/web_tunnel.py` follows this section byte by byte and prints every frame.
 
 Each statement is marked **(app)** when it is read from the app's code and **(inferred)** when it is what the projector presumably does for that code to work.
 jadx's Java output of `BleWebApiJob.parseCPNotify` merges the branches of its `switch`, so that every reply op seems to carry a body length; the layouts below follow the method's raw instructions (`jadx --single-class … -m fallback`), which differ (and also differ from the layout first guessed in #1).

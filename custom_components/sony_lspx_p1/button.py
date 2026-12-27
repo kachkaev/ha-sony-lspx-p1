@@ -60,7 +60,7 @@ BUTTONS: tuple[LSPXButtonDescription, ...] = (
         press_fn=_reset_picture,
         available_fn=lambda state: state.picture_mode in CUSTOM_PICTURE_MODES,
     ),
-    # From the decompiled app, which sends it after switching demo mode; seen once to restart a projector.
+    # From the decompiled app, which sends it after switching demo mode; tried twice (docs/protocol.md, "Reboot").
     LSPXButtonDescription(
         key="restart",
         translation_key="restart",
