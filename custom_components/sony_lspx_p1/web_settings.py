@@ -38,9 +38,9 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from . import tunnel, web_api
-from .client import describe_error
 from .const import DOMAIN
 from .coordinator import COMMUNICATION_ERRORS, LSPXConfigEntry, LSPXCoordinator
+from .errors import describe_error
 from .protocol import AppState, ProjectorState
 
 _LOGGER = logging.getLogger(__name__)

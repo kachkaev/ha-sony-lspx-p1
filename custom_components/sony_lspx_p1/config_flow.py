@@ -20,8 +20,9 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import callback
 from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
 
-from .client import LSPXClient, LSPXError, describe_error
+from .client import LSPXClient
 from .const import CONF_WEATHER_ENTITY, CONTROLLER_NAME, DOMAIN
+from .errors import LSPXError, describe_error
 from .protocol import (
     LOCAL_NAME_PREFIX,
     SERVICE_UUID_ADVERTISED,
