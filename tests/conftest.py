@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Generator
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from bleak.backends.device import BLEDevice
@@ -133,6 +133,18 @@ def mock_ble_lookup(ble_device: BLEDevice) -> Generator[None]:
     with (
         patch("homeassistant.components.bluetooth.async_ble_device_from_address", return_value=ble_device),
         patch("custom_components.sony_lspx_p1.config_flow.async_ble_device_from_address", return_value=ble_device),
+    ):
+        yield
+
+
+@pytest.fixture
+def entity_registry_enabled_by_default() -> Generator[None]:
+    """Every entity enabled when added, as if the user had enabled those disabled by default (named as in Home
+    Assistant's own tests)."""
+    with patch(
+        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
+        new_callable=PropertyMock,
+        return_value=True,
     ):
         yield
 

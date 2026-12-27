@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -27,7 +26,6 @@ from custom_components.sony_lspx_p1.client import make_ble_device
 from custom_components.sony_lspx_p1.const import DOMAIN
 from custom_components.sony_lspx_p1.coordinator import STUCK_POLLS_BEFORE_ISSUE
 from custom_components.sony_lspx_p1.protocol import BondOp, ErrorCode, Op
-from custom_components.sony_lspx_p1.sensor import LSPXSensor
 
 from .conftest import ADDRESS, make_service_info
 from .fake_projector import FakeBleakClient, FakeProjector
@@ -36,13 +34,6 @@ pytestmark = pytest.mark.usefixtures("mock_bluetooth", "mock_ble_lookup", "fake_
 
 MP = "media_player.lspx_p1_1a2b"
 USAGE = "sensor.lspx_p1_1a2b_usage_time"
-
-
-@pytest.fixture
-def usage_enabled() -> Generator[None]:
-    """Usage time enabled, as a user would do on the device page (the other sensors are enabled anyway)."""
-    with patch.object(LSPXSensor, "_attr_entity_registry_enabled_default", True, create=True):
-        yield
 
 
 @pytest.fixture
@@ -254,7 +245,7 @@ async def test_usage_time_disabled_by_default(hass: HomeAssistant, loaded: MockC
     assert hass.states.get(USAGE) is None
 
 
-@pytest.mark.usefixtures("usage_enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_usage_time_changes_every_6_minutes(
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector, hass_client
 ) -> None:

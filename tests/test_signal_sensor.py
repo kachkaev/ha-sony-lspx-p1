@@ -16,7 +16,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.sony_lspx_p1.sensor import SIGNAL_INTERVAL, LSPXSignalSensor
+from custom_components.sony_lspx_p1.sensor import SIGNAL_INTERVAL
 
 from .conftest import make_service_info
 from .fake_projector import FakeProjector
@@ -41,11 +41,12 @@ def lost() -> Generator[list[Callable[[Any], None]]]:
 
 
 @pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry, lost: list):
-    with patch.object(LSPXSignalSensor, "_attr_entity_registry_enabled_default", True):
-        config_entry.add_to_hass(hass)
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
+async def loaded(
+    hass: HomeAssistant, config_entry: MockConfigEntry, entity_registry_enabled_by_default: None, lost: list
+):
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
     assert config_entry.state is ConfigEntryState.LOADED
     yield config_entry
     await hass.config_entries.async_unload(config_entry.entry_id)
