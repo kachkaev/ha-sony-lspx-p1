@@ -940,16 +940,18 @@ async def test_source_chosen_in_standby_is_dropped_when_switched_off_while_waiti
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:
     coordinator = loaded.runtime_data
-    await _choose_window_in_standby(hass)
-    async with coordinator._switching:  # a switch in flight, as from the weather poster
-        poll = hass.async_create_task(coordinator.async_refresh())
-        await until(lambda: len(coordinator._switching._waiters or ()) == 1)  # the poll has read all, waits to switch
-        turn_off = hass.async_create_task(
-            hass.services.async_call("media_player", "turn_off", {ATTR_ENTITY_ID: MP}, blocking=True)
-        )
-        await until(lambda: len(coordinator._switching._waiters or ()) == 2)
-    await poll
-    await turn_off
+    # The probe would see the main board up, and its poll wait to switch too.
+    with patch("custom_components.sony_lspx_p1.coordinator.STARTUP_PROBE_INTERVAL", 30):
+        await _choose_window_in_standby(hass)
+        async with coordinator._switching:  # a switch in flight, as from the weather poster
+            poll = hass.async_create_task(coordinator.async_refresh())
+            await until(lambda: len(coordinator._switching._waiters or ()) == 1)  # the poll has read all, waits to switch
+            turn_off = hass.async_create_task(
+                hass.services.async_call("media_player", "turn_off", {ATTR_ENTITY_ID: MP}, blocking=True)
+            )
+            await until(lambda: len(coordinator._switching._waiters or ()) == 2)
+        await poll
+        await turn_off
     assert (projector.power, projector.poster) == (0, 10)
 
 

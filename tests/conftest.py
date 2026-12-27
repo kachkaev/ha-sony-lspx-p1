@@ -81,7 +81,7 @@ def ble_device() -> BLEDevice:
 
 
 async def until(condition: Callable[[], bool]) -> None:
-    """Let the event loop run until ``condition`` holds (real time, so slow runners only take longer)."""
+    """Let the event loop run until ``condition`` holds (real time: a slow runner may take longer, up to 5 s)."""
     async with asyncio.timeout(5):
         while not condition():  # noqa: ASYNC110 - the fake projector offers nothing to wait on
             await asyncio.sleep(0.005)

@@ -261,8 +261,9 @@ async def start_up(hass: HomeAssistant, coordinator: LSPXCoordinator, projector:
         projector.power = 0x00
         await coordinator.async_refresh()
         projector.power = 0x10
-        projector.main_board_up_at = asyncio.get_running_loop().time() + COLD_START
+        projector.main_board_up_at = float("inf")  # however long the poll takes
         await coordinator.async_refresh()
+        projector.main_board_up_at = asyncio.get_running_loop().time() + COLD_START
     assert coordinator.starting_up
 
 
