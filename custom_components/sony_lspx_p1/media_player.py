@@ -124,7 +124,7 @@ class LSPXMediaPlayer(LSPXEntity, MediaPlayerEntity):
             state.poster = poster
             if poster is Poster.WEATHER and self.coordinator.weather is not None:
                 self.coordinator.weather.poster_chosen()
-            if poster in CLOCK_POSTERS and self.coordinator.clock is not None:
+            if poster in CLOCK_POSTERS:
                 self.coordinator.clock.poster_chosen()
 
         version = self._data.software_version

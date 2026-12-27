@@ -194,10 +194,11 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         self.power_read_at: float | None = None
         # Keeps the Weather poster in sync with a weather entity, when one is chosen in the options.
         self.weather: WeatherPoster | None = None
-        # Keeps the projector's clock in sync, through the Bluetooth tunnel.
-        self.clock: ClockSync | None = None
+        # Keeps the projector's clock in sync, through the Bluetooth tunnel. Set by async_setup_entry before the first
+        # poll, like the settings below (both are built from this coordinator).
+        self.clock: ClockSync
         # Settings of the projector's HTTP API, through the Bluetooth tunnel too (experimental).
-        self.web_settings: WebSettingsCoordinator | None = None
+        self.web_settings: WebSettingsCoordinator
         # What the "Standby when HDMI has no signal" select recorded, for diagnostics (select.py).
         self.hdmi_standby: dict[str, Any] = {}
         # The last frame of each kind of notification since a poll last saw power or the source change, so that a
@@ -268,10 +269,8 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
             self._notified.clear()
         # Only starts a background task, if any; first, as it tells whether Clock 1 is the redraw's.
         left_by_redraw = self._restore_after_redraw(state, began)
-        if self.clock is not None:
-            self.clock.async_poll_done(state, left_by_redraw=left_by_redraw)  # likewise
-        if self.web_settings is not None:
-            self.web_settings.async_poll_done(state)  # likewise
+        self.clock.async_poll_done(state, left_by_redraw=left_by_redraw)  # likewise
+        self.web_settings.async_poll_done(state)  # likewise
         if self._watches_hdmi_status(state):
             self._cancel_hdmi_status_reads()  # those of a poll that overlapped this one
             self._hdmi_read_unsubs = [

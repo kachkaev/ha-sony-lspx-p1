@@ -25,7 +25,6 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: LSPXConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
 ) -> None:
     web_settings = entry.runtime_data.web_settings
-    assert web_settings is not None  # set up with the coordinator
     async_add_entities(LSPXTimerTime(web_settings, key, tag) for key, tag in TIMER_TIMES.items())
 
 

@@ -164,7 +164,6 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(LSPXNumber(coordinator, d) for d in NUMBERS)
     web_settings = coordinator.web_settings
-    assert web_settings is not None  # set up with the coordinator
     async_add_entities([LSPXSlideshowInterval(web_settings)])
 
 

@@ -76,7 +76,6 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(LSPXSelect(coordinator, d) for d in SELECTS)
     web_settings = coordinator.web_settings
-    assert web_settings is not None  # set up with the coordinator
     async_add_entities([LSPXInitialModeSelect(web_settings), LSPXHdmiStandbySelect(coordinator)])
 
 
