@@ -22,7 +22,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from .client import describe_error
 from .const import DOMAIN
 from .coordinator import LSPXCoordinator
-from .protocol import AppState, Poster
+from .protocol import Poster
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -143,9 +143,7 @@ class WeatherPoster:
         data = self._coordinator.data
         reachable = self._coordinator.weather_poster_shown
         # Unlike `reachable`, unaffected by failing polls: the poster does not reappear when the link comes back.
-        showing = bool(
-            data is not None and data.power and data.app_state == AppState.POSTER and data.poster == Poster.WEATHER
-        )
+        showing = data is not None and data.shows_poster(Poster.WEATHER)
         chosen = self._chosen
         appeared = showing and not self._was_showing
         back = reachable and not self._was_reachable

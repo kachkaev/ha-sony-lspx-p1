@@ -129,3 +129,21 @@ def test_apply_controller_op() -> None:
     blocked = p.apply_controller_op(before, p.BondOp.BLOCK_CONTROLLER, 2)
     assert [c.allowed for c in blocked] == [True, False]
     assert p.apply_controller_op(blocked, p.BondOp.ALLOW_CONTROLLER, 2) == before
+
+
+@pytest.mark.parametrize(
+    ("power", "app_state", "poster", "shows"),
+    [
+        (True, p.AppState.POSTER, p.Poster.WEATHER, True),
+        (True, p.AppState.POSTER, p.Poster.ANALOG_CLOCK_1, False),
+        (True, p.AppState.POSTER, None, False),
+        (True, p.AppState.HDMI, p.Poster.WEATHER, False),  # the poster read is the one last shown
+        (True, None, p.Poster.WEATHER, False),
+        (False, p.AppState.POSTER, p.Poster.WEATHER, False),
+        (None, p.AppState.POSTER, p.Poster.WEATHER, False),
+    ],
+)
+def test_shows_poster(power: bool | None, app_state: int | None, poster: int | None, shows: bool) -> None:
+    state = p.ProjectorState(power=power, app_state=app_state, poster=poster)
+    assert state.shows_poster(p.Poster.WEATHER) is shows
+    assert state.shows_poster(p.Poster.DIGITAL_CLOCK_1, p.Poster.WEATHER) is shows

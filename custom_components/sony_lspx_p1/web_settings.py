@@ -189,15 +189,11 @@ class WebSettingsCoordinator(DataUpdateCoordinator[WebSettings]):
         self._projector, self._link_failed = state, False
         self.async_check()
 
-    def ready(self, state: ProjectorState | None) -> bool:
-        """Whether the projector is on with its main board up, which runs the HTTP API (as for the clock)."""
-        return bool(state and state.power and state.app_state is not None and not self.main.starting_up)
-
     @callback
     def async_check(self) -> None:
         """Read in the background what enabled entities show, if due and the projector shows a poster."""
         state = self._projector
-        if self._link_failed or not self._listeners or not self.ready(state) or state is None:
+        if self._link_failed or not self._listeners or state is None or not self.main.main_board_ready(state):
             return
         if state.app_state != AppState.POSTER:
             return
@@ -408,7 +404,7 @@ class WebSettingsCoordinator(DataUpdateCoordinator[WebSettings]):
         self.async_set_updated_data(dataclasses.replace(self.data, timers=timers))
 
     def _check_ready(self) -> None:
-        if not self.ready(self.main.data):
+        if not self.main.main_board_ready(self.main.data):
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="settings_not_ready")
 
     async def _async_change[T](self, op: Callable[[web_api.Api], Awaitable[T]], status: _Status | None = None) -> T:

@@ -282,6 +282,15 @@ async def test_button_only_while_ready(hass: HomeAssistant, synced: MockConfigEn
     assert diagnostics(synced)["last_error"] is None  # not an attempt
 
 
+async def test_main_board_ready_needs_an_app_state(hass: HomeAssistant, synced: MockConfigEntry) -> None:
+    """On and not known to be starting up, but the main board did not say what it shows."""
+    coordinator = synced.runtime_data
+    assert coordinator.main_board_ready(coordinator.data)
+    coordinator.data.app_state = None
+    assert not coordinator.main_board_ready(coordinator.data)
+    assert (await press_fails(hass)).translation_key == "clock_not_ready"
+
+
 async def test_clock_poster_seen_while_starting_up_is_kept(
     hass: HomeAssistant, synced: MockConfigEntry, projector: FakeProjector
 ) -> None:
