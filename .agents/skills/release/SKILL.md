@@ -19,7 +19,7 @@ Set the same version in `custom_components/sony_lspx_p1/manifest.json` and `pypr
 
 ## Steps
 
-1. `.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy && .venv/bin/pytest -q`
+1. `tools/check.sh`
 2. If the card, entity names or icons changed, retake the README screenshots first (`.agents/skills/screenshots`).
 3. Bump the version on a branch and open a pull request (`main` refuses a direct push). Its title becomes the commit on `main`: it says what changed and ends with `; <version>`, as in `Bump the version for the release; 1.17.0`. Wait for its checks (`gh pr checks <number> --watch`), then squash-merge it.
 4. Update the local `main` (`git pull --ff-only`), check that its head is that merge, and wait for the Tests and Validate workflows of the push to pass: `gh run list --commit $(git rev-parse origin/main)`.

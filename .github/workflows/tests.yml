@@ -5,7 +5,17 @@ on:
     branches: [main]
   pull_request:
   workflow_call: # monthly from scheduled.yml
+    inputs:
+      newest_linters:
+        description: Run the newest ruff and mypy instead of the versions pinned in requirements_test.txt
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      newest_linters:
+        description: Run the newest ruff and mypy instead of the pinned ones
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,16 +30,21 @@ jobs:
           python-version: "3.14"
       - run: uv pip install -r requirements_test.txt
       - name: Use the versions this Home Assistant pins
+        id: install
         # requirements_test.txt leaves the Bluetooth packages unpinned, and their newest releases can be too new for it.
         run: |
           ha=$(uv run --no-project python -c 'import homeassistant; print(homeassistant.__path__[0])')
           uv pip install -r requirements_test.txt -c "$ha/package_constraints.txt"
           uv pip list | grep -E "^(homeassistant|pytest-homeassistant-custom-component|habluetooth|bleak) "
-      - run: uv run --no-project ruff check .
-      - run: uv run --no-project ruff format --check .
-      - run: uv run --no-project mypy
+      - name: Use the newest linters
+        if: inputs.newest_linters
+        run: uv pip install --upgrade-package ruff --upgrade-package mypy ruff mypy
+      - run: uv run --no-project tools/check.sh lint
       - run: google-chrome --version # the runner's Chrome, for the card tests (tests/test_card_ui.py)
-      - run: uv run --no-project pytest -q --cov
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - run: uv run --no-project tools/check.sh test
+        # Also when lint failed: a rule of the newest linters must not hide what the newest Home Assistant breaks.
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
 
   test-minimum:
     # The oldest Home Assistant that hacs.json claims, with the versions it pins (bleak 0.22 before 2025.8):
@@ -52,4 +67,4 @@ jobs:
           uv pip install -r requirements_test.txt "homeassistant==$ha" -c "$RUNNER_TEMP/constraints.txt"
           uv pip list | grep -E "^(homeassistant|pytest-homeassistant-custom-component|bleak) "
       - run: google-chrome --version # the runner's Chrome, for the card tests (tests/test_card_ui.py)
-      - run: uv run --no-project pytest -q --cov
+      - run: uv run --no-project tools/check.sh test
