@@ -41,10 +41,8 @@ async def _reset_picture(coordinator: LSPXCoordinator) -> None:
 
 
 async def _sync_clock(coordinator: LSPXCoordinator) -> None:
-    clock = coordinator.clock
-    assert clock is not None  # set up with the coordinator
     # Errors of the Bluetooth link as for any command; ClockError says what the tunnel answered.
-    await coordinator.async_command(clock.async_sync)
+    await coordinator.async_command(coordinator.clock.async_sync)
 
 
 BUTTONS: tuple[LSPXButtonDescription, ...] = (

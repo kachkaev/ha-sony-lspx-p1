@@ -31,8 +31,7 @@ SONY_MANUFACTURER_DATA_PREFIX = bytes.fromhex("ee005ab8446b2a0fe1c55a6d871f")
 # 16-bit service UUID 0x00EE in the advertisement.
 SERVICE_UUID_ADVERTISED = "000000ee-0000-1000-8000-00805f9b34fb"
 
-# Bonding: ActivateBondingMode (operation 0x10) followed by this key, as the official app does.
-BOND_ACTIVATE_OPERATION = 0x10
+# Bonding: ActivateBondingMode (BondOp) followed by this key, as the official app does.
 BOND_ACTIVATE_KEY = b"T0hrku"
 BOND_RESULT_SUCCESS = 1
 
@@ -346,6 +345,15 @@ def check_reply(op: int, frame: bytes) -> bytes:
     return data
 
 
+def describe_op(op: int, ops: type[IntEnum] = Op) -> str:
+    """A command's name and opcode for logs, e.g. ``GET_POWER (0x0801)``."""
+    code = f"0x{op:04x}" if ops is Op else f"0x{op:02x}"
+    try:
+        return f"{ops(op).name} ({code})"
+    except ValueError:
+        return code
+
+
 @dataclass(frozen=True)
 class Notification:
     """A change notification from the projector (see NotifyOp)."""
@@ -376,7 +384,7 @@ def decode_notification(frame: bytes) -> Notification | None:
 
 def encode_bond_activation() -> bytes:
     """Payload for ManageBondingControlPoint that opens the bonding window."""
-    return bytes([BOND_ACTIVATE_OPERATION]) + BOND_ACTIVATE_KEY
+    return encode_bond_op(BondOp.ACTIVATE_BONDING_MODE, BOND_ACTIVATE_KEY)
 
 
 def encode_bond_op(op: int, payload: bytes = b"") -> bytes:
@@ -635,6 +643,10 @@ class ProjectorState:
     # In standby, a read the main board handles answered TIMEOUT (each takes about 2 s): it sleeps, as about half an
     # hour into standby. Its other reads were skipped in this poll (with an error each), so the poll stays short.
     main_board_asleep: bool = False
+
+    def shows_poster(self, *posters: int) -> bool:
+        """Whether, by this state, the projector is on and shows one of ``posters``."""
+        return bool(self.power) and self.app_state == AppState.POSTER and self.poster in posters
 
 
 # Fields read on every poll: attribute -> (opcode, decoder)

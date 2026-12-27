@@ -39,6 +39,7 @@ from custom_components.sony_lspx_p1.protocol import (
     ProtocolError,
 )
 
+from .conftest import until
 from .fake_projector import FakeBleakClient, FakeProjector, _FakeServices
 
 SOURCE_WRITES = (Op.STOP_APP, Op.SET_POSTER, Op.SET_NET_TOPOLOGY)
@@ -497,7 +498,7 @@ async def test_a_connect_cut_short_counts_as_failed(client: LSPXClient, monkeypa
     monkeypatch.setattr("custom_components.sony_lspx_p1.client.establish_connection", establish_connection)
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(client.command(Op.GET_POWER), 0.01)
-    assert client.connect_failed
+    assert client.last_connect.failed
 
 
 async def test_notifications_are_retried_while_bluez_catches_up(
@@ -585,7 +586,7 @@ async def test_switching_waits_for_a_slow_projector(
 async def test_close_ends_a_switch_waiting_for_its_reply(client: LSPXClient, projector: FakeProjector) -> None:
     projector.reply_delays = {Op.SET_NET_TOPOLOGY: 0.5}
     switch = asyncio.create_task(client.show_hdmi())
-    await asyncio.sleep(0.05)  # waiting for the reply
+    await until(lambda: Op.SET_NET_TOPOLOGY in [op for op, _ in projector.log])  # waiting for the reply
     assert client._lock.locked()
     async with asyncio.timeout(0.2):  # not the whole wait for the reply
         await client.close()
@@ -771,6 +772,26 @@ async def test_frames_framed_otherwise_are_ignored_as_before(
     assert "dropping frame 801210 that arrived between commands" in caplog.text
 
 
+async def test_each_connection_has_an_outcome_of_its_own(client: LSPXClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The coordinator keeps the outcome of a failed connection while a command may already connect again."""
+
+    async def dropped(*_args: object, **_kwargs: object) -> None:
+        error = BleakError("failed to discover services, device disconnected")
+        client._attempt_failed(1.0, error)
+        raise error
+
+    with monkeypatch.context() as patched:
+        patched.setattr("custom_components.sony_lspx_p1.client.establish_connection", dropped)
+        with pytest.raises(BleakError):
+            await client.command(Op.GET_POWER)
+    first = client.last_connect
+    assert (first.failed, first.tries_failed, first.drops) == (True, 1, 1)
+    await client.command(Op.GET_POWER)
+    latest = client.last_connect
+    assert (latest.failed, latest.tries_failed, latest.drops) == (False, 0, 0)
+    assert (first.failed, first.tries_failed, first.drops) == (True, 1, 1)
+
+
 async def test_late_disconnect_of_a_replaced_link_is_ignored(
     client: LSPXClient, fake_connection: list[FakeBleakClient]
 ) -> None:
@@ -807,6 +828,30 @@ async def test_notifications_that_never_start_fail(
     with pytest.raises(BleakError, match="StartNotify"):
         await client.command(Op.GET_POWER)
     assert not client.is_connected
+
+
+async def test_connecting_cancelled_before_notifications_drops_the_link(
+    client: LSPXClient, fake_connection: list[FakeBleakClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A command cut short by a timeout around it must not leave a link that would never bring a reply."""
+    enabling = asyncio.Event()
+
+    async def never_enabled(*_args: object) -> None:
+        enabling.set()
+        await asyncio.Event().wait()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(FakeBleakClient, "start_notify", never_enabled)
+        command = asyncio.create_task(client.command(Op.GET_VOLUME))
+        await enabling.wait()
+        command.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await command
+    assert not client.is_connected
+    assert not fake_connection[0].connected
+    assert client.stats.links_lost == 0  # dropped by the client
+    assert await client.command(Op.GET_VOLUME) == b"\x43"
+    assert len(fake_connection) == 2
 
 
 async def test_pairing_refused_bonding_mode(

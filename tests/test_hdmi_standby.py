@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, PropertyMock, patch
 
 import pytest
 from bleak.exc import BleakError
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
@@ -21,8 +20,8 @@ from pytest_homeassistant_custom_component.components.diagnostics import get_dia
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
 from custom_components.sony_lspx_p1.coordinator import LSPXCoordinator
+from custom_components.sony_lspx_p1.hdmi_standby import HDMI_STANDBY_RETRIES
 from custom_components.sony_lspx_p1.protocol import AppState
-from custom_components.sony_lspx_p1.select import HDMI_STANDBY_RETRIES
 
 from .fake_projector import FakeProjector
 
@@ -34,17 +33,6 @@ ON = 0x10
 NO_SIGNAL = [1, 2]
 UNPLUGGED = [1, 1]
 CONNECTED = [1, 4]
-
-
-@pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry):
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    yield config_entry
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-    await hass.async_block_till_done()
 
 
 async def _after(hass: HomeAssistant, minutes: float) -> None:
@@ -87,7 +75,9 @@ async def test_standby_after_the_delay_without_a_picture(
     await _after(hass, 5)
     assert projector.power != ON
     assert hass.states.get(MP).state == "off"
-    assert "HDMI has had no picture for 5 minutes: switching to standby" in caplog.text
+    # From the select platform's logger, which users' logger settings may name.
+    messages = [r.message for r in caplog.records if r.name == "custom_components.sony_lspx_p1.select"]
+    assert any("HDMI has had no picture for 5 minutes: switching to standby" in message for message in messages)
 
 
 @pytest.mark.parametrize("hdmi", [UNPLUGGED, [1, 0], [0, 0]], ids=["unplugged", "disconnected", "not set up"])

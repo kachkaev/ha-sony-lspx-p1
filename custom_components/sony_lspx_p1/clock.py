@@ -29,9 +29,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from . import tunnel, web_api
-from .client import describe_error
 from .const import DOMAIN
 from .coordinator import COMMUNICATION_ERRORS, LSPXCoordinator
+from .errors import describe_error
 from .protocol import CLOCK_POSTERS, AppState, ProjectorState
 
 _LOGGER = logging.getLogger(__name__)
@@ -91,13 +91,6 @@ class ClockSync:
         """A clock poster was chosen in Home Assistant: sync after the next poll that can, as the app does."""
         self._chosen = True
 
-    def ready(self, state: ProjectorState | None) -> bool:
-        """Whether the projector is on with its main board up (answering what it shows, not starting up).
-
-        The tunnel's HTTP API runs on the main board; it was never tried in standby, asleep or starting up.
-        """
-        return bool(state and state.power and state.app_state is not None and not self._coordinator.starting_up)
-
     @callback
     def async_poll_done(self, state: ProjectorState, *, left_by_redraw: bool = False) -> None:
         """Called by the coordinator after each successful poll.
@@ -107,10 +100,10 @@ class ClockSync:
         ``left_by_redraw``: the clock poster shown is the one a failed redraw of the Weather poster left up, so it
         did not appear (it is noted as shown, so it does not count as appearing later either).
         """
-        showing = bool(state.power and state.app_state == AppState.POSTER and state.poster in CLOCK_POSTERS)
+        showing = state.shows_poster(*CLOCK_POSTERS)
         self._chosen = self._chosen or (showing and not self._was_showing and not left_by_redraw)
         self._was_showing = showing
-        if not self.ready(state) or state.app_state != AppState.POSTER:
+        if not self._coordinator.main_board_ready(state) or state.app_state != AppState.POSTER:
             return
         appeared, self._chosen = self._chosen, False
         if appeared or self._due():
@@ -148,7 +141,7 @@ class ClockSync:
         ``clock_not_ready``), in any app state. ``check_ready`` is off for the sync a poll starts, which checked what
         it read (the coordinator may not hold that yet).
         """
-        if check_ready and not self.ready(self._coordinator.data):
+        if check_ready and not self._coordinator.main_board_ready(self._coordinator.data):
             raise HomeAssistantError(translation_domain=DOMAIN, translation_key="clock_not_ready")
         async with self._lock:
             self.last_attempt = dt_util.utcnow()
