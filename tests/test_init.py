@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Generator
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -27,33 +26,14 @@ from custom_components.sony_lspx_p1.client import make_ble_device
 from custom_components.sony_lspx_p1.const import DOMAIN
 from custom_components.sony_lspx_p1.link_health import STUCK_POLLS_BEFORE_ISSUE
 from custom_components.sony_lspx_p1.protocol import BondOp, ErrorCode, Op
-from custom_components.sony_lspx_p1.sensor import LSPXSensor
 
-from .conftest import ADDRESS, make_service_info
+from .conftest import ADDRESS, make_service_info, until
 from .fake_projector import FakeBleakClient, FakeProjector
 
 pytestmark = pytest.mark.usefixtures("mock_bluetooth", "mock_ble_lookup", "fake_connection")
 
 MP = "media_player.lspx_p1_1a2b"
 USAGE = "sensor.lspx_p1_1a2b_usage_time"
-
-
-@pytest.fixture
-def usage_enabled() -> Generator[None]:
-    """Usage time enabled, as a user would do on the device page (the other sensors are enabled anyway)."""
-    with patch.object(LSPXSensor, "_attr_entity_registry_enabled_default", True, create=True):
-        yield
-
-
-@pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry):
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    yield config_entry
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-    await hass.async_block_till_done()
 
 
 async def test_entities_reflect_projector(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
@@ -254,7 +234,7 @@ async def test_usage_time_disabled_by_default(hass: HomeAssistant, loaded: MockC
     assert hass.states.get(USAGE) is None
 
 
-@pytest.mark.usefixtures("usage_enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_usage_time_changes_every_6_minutes(
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector, hass_client
 ) -> None:
@@ -351,6 +331,7 @@ async def test_rejection_followed_by_a_good_poll_does_not_start_reauth(
     assert _reauth_started(hass)
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_busy_projector_marks_entities_unavailable(
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:
@@ -360,6 +341,7 @@ async def test_busy_projector_marks_entities_unavailable(
     assert hass.states.get(MP).state == STATE_UNAVAILABLE
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_stuck_projector_raises_repair_issue(
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:
@@ -390,6 +372,7 @@ async def test_stuck_projector_raises_repair_issue(
     assert hass.states.get(MP).state == STATE_ON
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_repair_issue_removed_on_unload(
     hass: HomeAssistant, config_entry: MockConfigEntry, projector: FakeProjector
 ) -> None:
@@ -585,6 +568,7 @@ async def test_restart(hass: HomeAssistant, loaded: MockConfigEntry, projector: 
     assert hass.states.get(MP).state == STATE_ON
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_restart_available_while_polls_fail(
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:
@@ -956,16 +940,19 @@ async def test_source_chosen_in_standby_is_dropped_when_switched_off_while_waiti
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:
     coordinator = loaded.runtime_data
-    await _choose_window_in_standby(hass)
-    async with coordinator._switching:  # a switch in flight, as from the weather poster
-        poll = hass.async_create_task(coordinator.async_refresh())
-        await asyncio.sleep(0.2)  # the poll has read everything and waits to switch
-        turn_off = hass.async_create_task(
-            hass.services.async_call("media_player", "turn_off", {ATTR_ENTITY_ID: MP}, blocking=True)
-        )
-        await asyncio.sleep(0.05)
-    await poll
-    await turn_off
+    # The probe would see the main board up, and its poll wait to switch too.
+    with patch("custom_components.sony_lspx_p1.coordinator.STARTUP_PROBE_INTERVAL", 30):
+        await _choose_window_in_standby(hass)
+        async with coordinator._switching:  # a switch in flight, as from the weather poster
+            poll = hass.async_create_task(coordinator.async_refresh())
+            # Until the poll has read everything and waits to switch, then until turn_off waits behind it.
+            await until(lambda: len(coordinator._switching._waiters or ()) == 1)
+            turn_off = hass.async_create_task(
+                hass.services.async_call("media_player", "turn_off", {ATTR_ENTITY_ID: MP}, blocking=True)
+            )
+            await until(lambda: len(coordinator._switching._waiters or ()) == 2)
+        await poll
+        await turn_off
     assert (projector.power, projector.poster) == (0, 10)
 
 

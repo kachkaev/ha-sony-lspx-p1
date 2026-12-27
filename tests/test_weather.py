@@ -28,7 +28,7 @@ from custom_components.sony_lspx_p1.coordinator import PUT_BACK_WINDOW
 from custom_components.sony_lspx_p1.protocol import WEATHER_CODES, ErrorCode, Op
 from custom_components.sony_lspx_p1.weather import POSTER_CODES, RETRY_DELAY
 
-from .conftest import ADDRESS
+from .conftest import ADDRESS, until
 from .fake_projector import FakeBleakClient, FakeProjector
 
 pytestmark = pytest.mark.usefixtures("mock_bluetooth", "mock_ble_lookup", "fake_connection")
@@ -361,6 +361,7 @@ async def test_switching_on_onto_the_weather_poster_sends_the_code(
     assert sent(projector) == [1, 11]
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_nothing_is_sent_while_polls_fail(
     hass: HomeAssistant, on_weather: MockConfigEntry, projector: FakeProjector
 ) -> None:
@@ -507,8 +508,9 @@ async def test_unknown_command_does_not_hold_up_power_changes(
     projector.rejections = {Op.SET_WEATHER: ErrorCode.UNKNOWN_COMMAND}
     with patch("custom_components.sony_lspx_p1.coordinator.WARMUP_RETRY_DELAY", 0.05):
         coordinator._warmup_until = asyncio.get_running_loop().time() + 5
+        projector.log.clear()
         task = hass.async_create_task(coordinator.async_set_weather(7))
-        await asyncio.sleep(0.12)
+        await until(lambda: len(sent(projector)) >= 3)
         assert not task.done()  # still retrying
         await coordinator.async_set_power(False)
         assert projector.power == 0

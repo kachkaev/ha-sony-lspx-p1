@@ -9,11 +9,10 @@ import asyncio
 import copy
 import logging
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from unittest.mock import patch
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -24,6 +23,7 @@ from pytest_homeassistant_custom_component.components.diagnostics import get_dia
 from custom_components.sony_lspx_p1.coordinator import STARTUP_TIMEOUT, LSPXCoordinator
 from custom_components.sony_lspx_p1.protocol import MAIN_BOARD_OP_LIMIT, ErrorCode, Op, Poster
 
+from .conftest import until
 from .fake_projector import FakeProjector
 
 pytestmark = pytest.mark.usefixtures("mock_bluetooth", "mock_ble_lookup", "fake_connection")
@@ -47,23 +47,6 @@ def short_timeout() -> Generator[None]:
         yield
 
 
-@pytest.fixture
-def no_retry_delay() -> Generator[None]:
-    with patch("custom_components.sony_lspx_p1.client.TRANSITION_RETRY_DELAY", 0):
-        yield
-
-
-@pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry):
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    yield config_entry
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-
 def coordinator_of(entry: MockConfigEntry) -> LSPXCoordinator:
     coordinator: LSPXCoordinator = entry.runtime_data
     return coordinator
@@ -75,11 +58,15 @@ async def switch_on_cold(hass: HomeAssistant, projector: FakeProjector) -> None:
     await hass.services.async_call("media_player", "turn_on", {ATTR_ENTITY_ID: MP}, blocking=True)
 
 
-async def until(condition: Callable[[], bool]) -> None:
-    """Let the event loop run until ``condition`` holds (real time, so slow runners only take longer)."""
-    async with asyncio.timeout(5):
-        while not condition():  # noqa: ASYNC110 - the fake projector offers nothing to wait on
-            await asyncio.sleep(0.005)
+async def until_waiting(coordinator: LSPXCoordinator, choices: int = 1) -> None:
+    """Until this many source choices wait for the start-up to end (any sent before were rejected)."""
+    await until(lambda: (startup := coordinator._startup) is not None and len(startup.ended._waiters) == choices)
+
+
+def reach_deadline(coordinator: LSPXCoordinator) -> None:
+    """Let the start-up's time run out now: the probe ends it when it next asks."""
+    assert coordinator._startup is not None
+    coordinator._startup.deadline = asyncio.get_running_loop().time()
 
 
 async def wait_for_start_up(hass: HomeAssistant) -> None:
@@ -274,8 +261,9 @@ async def start_up(hass: HomeAssistant, coordinator: LSPXCoordinator, projector:
         projector.power = 0x00
         await coordinator.async_refresh()
         projector.power = 0x10
-        projector.main_board_up_at = asyncio.get_running_loop().time() + COLD_START
+        projector.main_board_up_at = float("inf")  # however long the poll takes
         await coordinator.async_refresh()
+        projector.main_board_up_at = asyncio.get_running_loop().time() + COLD_START
     assert coordinator.starting_up
 
 
@@ -298,6 +286,7 @@ async def test_power_read_rejected_during_a_start_up_keeps_the_poll(
     """
     coordinator = coordinator_of(loaded)
     await start_up(hass, coordinator, projector, how)
+    projector.main_board_up_at = float("inf")
     projector.rejections = {Op.GET_POWER: code}
     projector.volume = 30  # something to change, so the poll notifies
     await coordinator.async_refresh()
@@ -310,6 +299,7 @@ async def test_power_read_rejected_during_a_start_up_keeps_the_poll(
     assert hass.states.get(BATTERY).state == "100"
     # Once the start-up is over, a power read still rejected fails the poll as before.
     projector.rejections = {}
+    projector.main_board_up_at = 0.0
     await wait_for_start_up(hass)
     assert not coordinator.starting_up
     assert coordinator.data.errors == {}
@@ -363,6 +353,7 @@ async def test_power_read_rejected_when_switched_on_by_its_button(
     assert hass.states.get(MP).state == STATE_ON
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_power_read_rejected_during_a_start_up_with_power_unknown_fails_the_poll(
     hass: HomeAssistant, config_entry: MockConfigEntry, projector: FakeProjector
 ) -> None:
@@ -445,12 +436,14 @@ async def test_only_the_latest_source_chosen_during_a_start_up_is_sent(
     """Chosen again before the main board is up: the earlier choice is dropped, and its call returns quietly."""
     coordinator = coordinator_of(loaded)
     await start_up(hass, coordinator, projector, how)
+    projector.main_board_up_at = float("inf")
     log_start = len(projector.log)
     first = choose(hass, "Window")
-    await asyncio.sleep(0.05)
+    await until_waiting(coordinator)
     second = choose(hass, "Journey")
-    await asyncio.sleep(0.05)
+    await until_waiting(coordinator, 2)
     assert not first.done()
+    projector.main_board_up_at = 0.0
     async with asyncio.timeout(5):
         await asyncio.gather(first, second)  # neither raises
     assert posters_sent(projector, log_start) == [Poster.JOURNEY]
@@ -518,14 +511,17 @@ async def test_actions_at_once_in_standby_switch_on_once(
 
 
 async def test_replaced_source_returns_quietly_when_the_start_up_times_out(
-    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector, short_timeout: None
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:
     """Only the latest choice says the projector did not start up."""
     await switch_on_cold(hass, projector)
     projector.main_board_up_at = float("inf")
+    coordinator = coordinator_of(loaded)
     first = choose(hass, "Window")
-    await asyncio.sleep(0.05)
+    await until_waiting(coordinator)
     second = choose(hass, "Journey")
+    await until_waiting(coordinator, 2)
+    reach_deadline(coordinator)
     async with asyncio.timeout(5):
         await first
         with pytest.raises(HomeAssistantError) as err:
@@ -549,7 +545,7 @@ async def test_sources_waiting_hold_up_neither_volume_nor_standby(
     projector.main_board_up_at = float("inf")
     log_start = len(projector.log)
     waiting = [choose(hass, "Window"), choose(hass, "Journey")]
-    await asyncio.sleep(0.05)
+    await until_waiting(coordinator, 2)
     async with asyncio.timeout(1):
         await hass.services.async_call(
             "media_player", "volume_set", {ATTR_ENTITY_ID: MP, "volume_level": 0.25}, blocking=True
@@ -595,7 +591,7 @@ async def test_source_rejected_just_after_power_on_is_not_sent_in_standby(
     await start_up(hass, coordinator, projector, "power_on")
     projector.main_board_up_at = float("inf")
     task = choose(hass, "Window")
-    await asyncio.sleep(0.05)
+    await until_waiting(coordinator)
     projector.power = 0x00
     log_start = len(projector.log)
     await coordinator.async_refresh()
@@ -727,7 +723,7 @@ async def test_warm_start_adds_no_delay(hass: HomeAssistant, loaded: MockConfigE
 
 
 async def test_settle_polls_pause_during_a_cold_start(
-    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector, short_timeout: None
+    hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:
     await switch_on_cold(hass, projector)
     projector.main_board_up_at = float("inf")
@@ -736,6 +732,7 @@ async def test_settle_polls_pause_during_a_cold_start(
     with patch.object(coordinator, "async_request_refresh") as refresh:
         await coordinator._settle_refresh(None)
     refresh.assert_not_called()
+    reach_deadline(coordinator)
     await wait_for_start_up(hass)  # times out
     with patch.object(coordinator, "async_request_refresh") as refresh:
         await coordinator._settle_refresh(None)
@@ -918,24 +915,22 @@ async def test_board_showing_nothing_at_the_deadline_counts_as_up(
     hass: HomeAssistant,
     loaded: MockConfigEntry,
     projector: FakeProjector,
-    short_timeout: None,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """After Restart, a board that answers but never shows anything is not waited for longer, and gets the switch."""
     caplog.set_level(logging.DEBUG, logger="custom_components.sony_lspx_p1.coordinator")
     coordinator = coordinator_of(loaded)
     projector.restart = (0.05, float("inf"))
-    started = time.monotonic()
     await hass.services.async_call("button", "press", {ATTR_ENTITY_ID: RESTART}, blocking=True)
-    loop = asyncio.get_running_loop()
-    await until(lambda: loop.time() > projector.main_board_up_at + 0.05)
+    await until(lambda: "showing nothing yet" in caplog.text)
     assert coordinator.starting_up
-    await hass.services.async_call(
-        "media_player", "select_source", {ATTR_ENTITY_ID: MP, "source": "Window"}, blocking=True
-    )
-    assert time.monotonic() - started >= 0.2  # the patched STARTUP_TIMEOUT
+    switch = choose(hass, "Window")
+    await until_waiting(coordinator)
+    assert Op.SET_POSTER not in [op for op, _ in projector.log]  # not before the deadline
+    reach_deadline(coordinator)
+    async with asyncio.timeout(5):
+        await switch
     assert not coordinator.starting_up
-    assert "showing nothing yet" in caplog.text
     assert "did not finish starting up" not in caplog.text
     assert (projector.app_state, projector.poster) == (0x10, 6)
 
@@ -952,7 +947,7 @@ async def test_restart_while_a_source_switch_waits(
             "media_player", "select_source", {ATTR_ENTITY_ID: MP, "source": "Window"}, blocking=True
         )
     )
-    await asyncio.sleep(0.05)
+    await until_waiting(coordinator)
     assert not task.done()
     startup = coordinator._startup
     assert startup is not None
@@ -979,7 +974,7 @@ async def test_source_switch_waiting_is_dropped_in_standby(
             "media_player", "select_source", {ATTR_ENTITY_ID: MP, "source": "Window"}, blocking=True
         )
     )
-    await asyncio.sleep(0.05)
+    await until_waiting(coordinator)
     projector.power = 0x00
     log_start = len(projector.log)
     await coordinator.async_refresh()
@@ -1005,7 +1000,7 @@ async def test_source_switch_waiting_is_dropped_when_switched_off(
             "media_player", "select_source", {ATTR_ENTITY_ID: MP, "source": "Window"}, blocking=True
         )
     )
-    await asyncio.sleep(0.05)
+    await until_waiting(coordinator)
     log_start = len(projector.log)
     async with asyncio.timeout(1):
         await coordinator.async_set_power(False)

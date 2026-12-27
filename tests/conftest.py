@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
-from collections.abc import Generator
-from unittest.mock import patch
+from collections.abc import AsyncGenerator, Callable, Generator
+from unittest.mock import PropertyMock, patch
 
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_ADDRESS
+from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.sony_lspx_p1.client import make_ble_device
@@ -66,8 +69,22 @@ def no_bluez_bonds() -> Generator[None]:
 
 
 @pytest.fixture
+def no_retry_delay() -> Generator[None]:
+    """No waits between a poll's reads of the power: a rejected one is tried three times, 1.5 s apart."""
+    with patch("custom_components.sony_lspx_p1.client.TRANSITION_RETRY_DELAY", 0):
+        yield
+
+
+@pytest.fixture
 def ble_device() -> BLEDevice:
     return make_ble_device(ADDRESS, NAME)
+
+
+async def until(condition: Callable[[], bool]) -> None:
+    """Let the event loop run until ``condition`` holds (real time: a slow runner may take longer, up to 5 s)."""
+    async with asyncio.timeout(5):
+        while not condition():  # noqa: ASYNC110 - the fake projector offers nothing to wait on
+            await asyncio.sleep(0.005)
 
 
 def make_service_info(
@@ -138,5 +155,38 @@ def mock_ble_lookup(ble_device: BLEDevice) -> Generator[None]:
 
 
 @pytest.fixture
+def entity_registry_enabled_by_default() -> Generator[None]:
+    """Every entity enabled when added, as if the user had enabled those disabled by default (named as in Home
+    Assistant's own tests)."""
+    with patch(
+        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
+        new_callable=PropertyMock,
+        return_value=True,
+    ):
+        yield
+
+
+@pytest.fixture
 def config_entry() -> MockConfigEntry:
     return MockConfigEntry(domain=DOMAIN, unique_id=ADDRESS, data={CONF_ADDRESS: ADDRESS}, title="LSPX-P1 1A2B")
+
+
+@pytest.fixture
+async def loaded(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_bluetooth: None,
+    mock_ble_lookup: None,
+    fake_connection: list[FakeBleakClient],
+) -> AsyncGenerator[MockConfigEntry]:
+    """The integration set up with ``projector``, and unloaded after the test (which may have unloaded it itself).
+
+    It asks for the Bluetooth fixtures itself: a test's own usefixtures could otherwise set it up before a module's.
+    """
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+    yield config_entry
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()
