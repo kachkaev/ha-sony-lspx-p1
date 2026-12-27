@@ -945,7 +945,8 @@ async def test_source_chosen_in_standby_is_dropped_when_switched_off_while_waiti
         await _choose_window_in_standby(hass)
         async with coordinator._switching:  # a switch in flight, as from the weather poster
             poll = hass.async_create_task(coordinator.async_refresh())
-            await until(lambda: len(coordinator._switching._waiters or ()) == 1)  # the poll has read all, waits to switch
+            # Until the poll has read everything and waits to switch, then until turn_off waits behind it.
+            await until(lambda: len(coordinator._switching._waiters or ()) == 1)
             turn_off = hass.async_create_task(
                 hass.services.async_call("media_player", "turn_off", {ATTR_ENTITY_ID: MP}, blocking=True)
             )
