@@ -614,6 +614,31 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         if notify:
             self.async_update_listeners()  # the media player's starting_up
 
+    @callback
+    def _startup_after_power(self, on: bool) -> None:
+        """Follow a power change made here: a start-up begins (not known yet to be a cold one), or is over."""
+        self._startup_spent = False
+        if on:
+            self._begin_startup(confirmed=False, notify=False)
+            return
+        if self._startup is not None:
+            self._startup.in_standby = True
+        self._end_startup(notify=False)
+        self._warmup_until = 0.0
+
+    @callback
+    def _startup_after_restart(self) -> None:
+        """Follow a Restart sent from here: the start-up begins, or begins again if under way (none in standby)."""
+        # A start-up that timed out (perhaps why it was restarted) does not keep this one from being waited for.
+        self._startup_spent = False
+        if self.data is not None and self.data.power is False:
+            return
+        startup = self._begin_startup()
+        startup.after_restart = True
+        startup.began = asyncio.get_running_loop().time()
+        startup.deadline = startup.began + STARTUP_TIMEOUT
+        self._warmup_until = startup.began + POWER_ON_WARMUP
+
     def _began_since(self, poll_began: float) -> bool:
         """Whether the start-up under way began after a poll that began then (its reads may be from before it)."""
         startup = self._startup
@@ -719,17 +744,6 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         def apply(state: ProjectorState, _result: Any) -> None:
             state.power = on
 
-        def follow_startup() -> None:
-            # Before the power is applied, so that the media player is written once, with its starting_up.
-            self._startup_spent = False
-            if on:
-                self._begin_startup(confirmed=False, notify=False)
-            else:
-                if self._startup is not None:
-                    self._startup.in_standby = True
-                self._end_startup(notify=False)
-                self._warmup_until = 0.0
-
         if not on and self._pending_source is not None:
             self._pending_source = None  # chosen in standby, waiting for the main board
             self._warn_source_dropped_in_standby()
@@ -738,7 +752,11 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
             unwanted = not on_already and only_if is not None and not only_if()
             if not (on_already or unwanted):
                 with self._own_switch():
-                    await self.async_command(lambda: self.client.set_power(on), apply, before_apply=follow_startup)
+                    # The start-up before the power is applied, so that the media player is written once, with its
+                    # starting_up.
+                    await self.async_command(
+                        lambda: self.client.set_power(on), apply, before_apply=lambda: self._startup_after_power(on)
+                    )
         if not unwanted:
             # Also when on already: switched on another way (seen by a poll), nothing may have scheduled them.
             self._schedule_settle_refreshes()
@@ -928,14 +946,7 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         async with self._switching:
             with self._own_switch():
                 await self.async_command(self.client.reboot)
-        # A start-up that timed out (perhaps why it was restarted) does not keep this one from being waited for.
-        self._startup_spent = False
-        if self.data is None or self.data.power is not False:
-            startup = self._begin_startup()
-            startup.after_restart = True
-            startup.began = asyncio.get_running_loop().time()
-            startup.deadline = startup.began + STARTUP_TIMEOUT
-            self._warmup_until = startup.began + POWER_ON_WARMUP
+        self._startup_after_restart()
         self._schedule_settle_refreshes()
 
     async def async_manage_controller(self, op: BondOp, controller_id: int) -> None:
