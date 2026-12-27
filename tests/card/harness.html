@@ -51,7 +51,19 @@
     ["select.lspx_p1_screen_rotation", "rotation", "normal", { options: ["normal", "rotate_180", "mirror_horizontal", "mirror_vertical"] }],
     ["switch.lspx_p1_auto_rotation", "auto_rotation", "off", {}],
     ["select.lspx_p1_picture_mode", "picture_mode", "preset_1", { options: ["preset_1", "preset_2", "preset_3", "custom_1", "custom_2"] }],
-    ["sensor.lspx_p1_battery", "battery", "80", { device_class: "battery" }],
+    // The picture settings can be changed only in a custom mode: unavailable in the preset one above.
+    ["number.lspx_p1_picture_saturation", "picture_saturation", "unavailable", { min: 0, max: 120 }],
+    ["number.lspx_p1_picture_brightness", "picture_brightness", "unavailable", { min: 100, max: 160 }],
+    ["number.lspx_p1_picture_contrast", "picture_contrast", "unavailable", { min: 10, max: 40 }],
+    ["number.lspx_p1_picture_sharpness", "picture_sharpness", "unavailable", { min: 0, max: 15 }],
+    ["number.lspx_p1_white_balance_red", "white_balance_red", "unavailable", { min: 70, max: 100 }],
+    ["number.lspx_p1_white_balance_green", "white_balance_green", "unavailable", { min: 70, max: 100 }],
+    ["number.lspx_p1_white_balance_blue", "white_balance_blue", "unavailable", { min: 70, max: 100 }],
+    ["button.lspx_p1_reset_picture_settings", "picture_reset", "unavailable", {}],
+    ["button.lspx_p1_reset_keystone", "keystone_reset", "unknown", {}], // a button never pressed is "unknown"
+    ["sensor.lspx_p1_charge_state", "charge_state", "discharging", { device_class: "enum" }],
+    // No translation key, as in the integration: Home Assistant names it by its device class.
+    ["sensor.lspx_p1_battery", null, "80", { device_class: "battery" }],
     ["sensor.lspx_p1_connection", "connection", "ok", { device_class: "enum" }],
   ];
   // What Home Assistant's formatEntityState makes of the Connection sensor's states (from en.json); other entities
