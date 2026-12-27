@@ -112,6 +112,15 @@ const PICTURE_SLIDERS = [
   ["white_balance_blue", "mdi:alpha-b-circle-outline"],
 ];
 
+// How far one press of a slider's step buttons goes (the picture sliders have none).
+const STEPS = { volume: 5, brightness: 5, focus: 5, keystone: 1 };
+
+// Sliders with an Auto checkbox, which dims them.
+const AUTO = { brightness: "auto_brightness", focus: "auto_focus" };
+
+// Each layout's height in the dashboard's grid.
+const ROWS = { compact: 3, standard: 7, full: 12 };
+
 // Optimistic updates, as in Home Assistant's own controls: a control shows the chosen value straight
 // away and keeps it while the projector catches up. It goes back to the projector's value if the
 // call fails, or if the call has finished and no matching value arrives within HOLD_MS (Home
@@ -133,13 +142,7 @@ const LANES = {
   auto_focus: "focus",
   auto_rotation: "rotation",
   picture_mode: "picture",
-  picture_saturation: "picture",
-  picture_brightness: "picture",
-  picture_contrast: "picture",
-  picture_sharpness: "picture",
-  white_balance_red: "picture",
-  white_balance_green: "picture",
-  white_balance_blue: "picture",
+  ...Object.fromEntries(PICTURE_SLIDERS.map(([key]) => [key, "picture"])),
 };
 
 // Side margin of the card. The source chips scroll from edge to edge; their fades live in this margin.
@@ -327,20 +330,24 @@ class SonyLspxP1Card extends HTMLElement {
   }
 
   getCardSize() {
-    return { compact: 3, standard: 7, full: 12 }[this._config?.layout] ?? 7;
+    return ROWS[this._config?.layout] ?? ROWS.standard;
   }
 
   getGridOptions() {
-    const rows = { compact: 3, standard: 7, full: 12 }[this._config?.layout] ?? 7;
+    const rows = this.getCardSize();
     return { columns: 12, min_columns: 6, rows, min_rows: rows };
   }
 
   // --- entity lookup -------------------------------------------------------
 
-  _t(word) {
+  /** The card's words in the dashboard's language; nothing if it has none for it. */
+  _words() {
     const lang = this._hass?.locale?.language || this._hass?.language || "en";
-    const table = WORDS[lang] || WORDS[lang.split("-")[0]] || WORDS.en;
-    return table[word] || WORDS.en[word];
+    return WORDS[lang] || WORDS[lang.split("-")[0]];
+  }
+
+  _t(word) {
+    return this._words()?.[word] || WORDS.en[word];
   }
 
   /**
@@ -348,8 +355,7 @@ class SonyLspxP1Card extends HTMLElement {
    * sources, so the card does it for its own chips; the value sent stays the English name.
    */
   _sourceLabel(source) {
-    const lang = this._hass?.locale?.language || this._hass?.language || "en";
-    const posters = (WORDS[lang] || WORDS[lang.split("-")[0]])?.posters;
+    const posters = this._words()?.posters;
     if (!posters) return source;
     const clock = /^Clock (\d+)$/.exec(source);
     if (clock) return posters.clock.replace("{n}", clock[1]);
@@ -679,8 +685,8 @@ class SonyLspxP1Card extends HTMLElement {
       parts.push(
         this._sliderSection("volume", this._t("volume"), "mdi:minus-circle-outline", "mdi:plus-circle-outline", "xloud", null, "xLOUD"),
       );
-      parts.push(this._sliderSection("brightness", null, "mdi:minus-circle-outline", "mdi:plus-circle-outline", "auto_brightness"));
-      parts.push(this._sliderSection("focus", null, "mdi:chevron-left", "mdi:chevron-right", "auto_focus"));
+      parts.push(this._sliderSection("brightness", null, "mdi:minus-circle-outline", "mdi:plus-circle-outline", AUTO.brightness));
+      parts.push(this._sliderSection("focus", null, "mdi:chevron-left", "mdi:chevron-right", AUTO.focus));
       parts.push(this._sliderSection("keystone", null, "mdi:chevron-left", "mdi:chevron-right", null, "keystone_reset"));
       if (this._ids.rotation) {
         parts.push(`
@@ -816,8 +822,7 @@ class SonyLspxP1Card extends HTMLElement {
       b.addEventListener("click", () => {
         const key = b.dataset.step;
         const input = root.querySelector(`input[data-slider="${key}"]`);
-        const step = { volume: 5, brightness: 5, focus: 5, keystone: 1 }[key] || 1;
-        const next = Math.min(Number(input.max), Math.max(Number(input.min), Number(input.value) + step * Number(b.dataset.dir)));
+        const next = Math.min(Number(input.max), Math.max(Number(input.min), Number(input.value) + STEPS[key] * Number(b.dataset.dir)));
         input.value = next;
         setFill(input);
         this._setValue(key, next);
@@ -1122,7 +1127,7 @@ class SonyLspxP1Card extends HTMLElement {
       box.closest("label")?.classList.toggle("pending", this._isPulsing(key));
       box.disabled = !on || !this._available(key);
     });
-    for (const [slider, auto] of [["brightness", "auto_brightness"], ["focus", "auto_focus"]]) {
+    for (const [slider, auto] of Object.entries(AUTO)) {
       const input = root.querySelector(`input[data-slider="${slider}"]`);
       input?.classList.toggle("dim", this._shown(auto) === true);
     }
