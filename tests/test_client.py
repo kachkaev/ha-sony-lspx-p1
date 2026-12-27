@@ -809,6 +809,30 @@ async def test_notifications_that_never_start_fail(
     assert not client.is_connected
 
 
+async def test_connecting_cancelled_before_notifications_drops_the_link(
+    client: LSPXClient, fake_connection: list[FakeBleakClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A command cut short by a timeout around it must not leave a link that would never bring a reply."""
+    enabling = asyncio.Event()
+
+    async def never_enabled(*_args: object) -> None:
+        enabling.set()
+        await asyncio.Event().wait()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(FakeBleakClient, "start_notify", never_enabled)
+        command = asyncio.create_task(client.command(Op.GET_VOLUME))
+        await enabling.wait()
+        command.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await command
+    assert not client.is_connected
+    assert not fake_connection[0].connected
+    assert client.stats.links_lost == 0  # dropped by the client
+    assert await client.command(Op.GET_VOLUME) == b"\x43"
+    assert len(fake_connection) == 2
+
+
 async def test_pairing_refused_bonding_mode(
     client: LSPXClient, projector: FakeProjector, monkeypatch: pytest.MonkeyPatch
 ) -> None:
