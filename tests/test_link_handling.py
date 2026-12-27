@@ -318,7 +318,7 @@ async def test_command_to_a_busy_projector_keeps_the_link(
     assert_disconnect_planned(client)
 
 
-# --- reboot: once the command is out, always drops the link, and plans no disconnect -------------------------------
+# --- reboot: always drops the link, and plans no disconnect --------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -398,5 +398,30 @@ async def test_reboot_cancelled_drops_the_link(
     on_gatt(monkeypatch, CHAR_COMMAND, act)
     await cancel_when(entered, client.reboot())
     assert not client.is_connected
+    assert drops == [(True, False)]
+    assert client._idle_handle is None
+
+
+async def test_reboot_cancelled_while_securing_drops_the_link(
+    client: LSPXClient, drops: list, projector: FakeProjector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No idle disconnect is planned, so the link would stay open, and the projector serves only one."""
+    entered, act = hang()
+    monkeypatch.setattr(client, "_secure", act)
+    await cancel_when(entered, client.reboot())
+    assert ops(projector) == []
+    assert not client.is_connected
+    assert drops == [(True, False)]
+    assert client._idle_handle is None
+
+
+async def test_reboot_cancelled_while_connecting_leaves_no_link(
+    client: LSPXClient, drops: list, fake_connection: list[FakeBleakClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entered, act = hang()
+    monkeypatch.setattr(FakeBleakClient, "start_notify", act)
+    await cancel_when(entered, client.reboot())
+    assert not client.is_connected
+    assert not fake_connection[0].connected
     assert drops == [(True, False)]
     assert client._idle_handle is None
