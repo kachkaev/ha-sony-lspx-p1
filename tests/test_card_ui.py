@@ -297,6 +297,20 @@ def test_chips_follow_source_change(page: Browser) -> None:
     assert strip["fl"] != "0px"
 
 
+def test_mouse_wheel_scrolls_the_chips(page: Browser) -> None:
+    """Sideways, instead of the page; a sideways wheel is left to the browser."""
+    mount(page, width=320, source="HDMI")
+    wheel = "T.q('.chips').dispatchEvent(new WheelEvent('wheel', {{cancelable: true, {}}}))"
+    assert page.js(wheel.format("deltaX: 60")) is True
+    assert page.js("T.q('.chips').scrollLeft") == 0
+    assert page.js(wheel.format("deltaY: 60")) is False
+    assert page.js("T.q('.chips').scrollLeft") == 60
+    mount(page, width=1600)  # every chip fits: the page scrolls
+    strip = page.js("T.chips()")
+    assert strip["maxScroll"] == 0, strip
+    assert page.js(wheel.format("deltaY: 60")) is True
+
+
 # --- optimistic updates -----------------------------------------------------------------------------
 
 
@@ -633,6 +647,295 @@ def test_picture_mode_selected_for_screen_readers(page: Browser) -> None:
     page.js("T.click('[data-segments=picture_mode] [data-option=preset_2]')")
     assert calls(page) == [("select.select_option", "pending", {"option": "preset_2"})]
     assert page.js(PICTURE_MODES_JS) == picture_modes_with("preset_2")
+
+
+# The picture sliders, each with a value it can have (their ranges are in the harness).
+PICTURE_SLIDERS = {
+    "picture_saturation": 60,
+    "picture_brightness": 130,
+    "picture_contrast": 25,
+    "picture_sharpness": 5,
+    "white_balance_red": 90,
+    "white_balance_green": 91,
+    "white_balance_blue": 92,
+}
+PICTURE_MODE = "select.lspx_p1_picture_mode"
+PICTURE_RESET = "button.lspx_p1_reset_picture_settings"
+
+
+def set_state(page: Browser, entity: str, state: str) -> None:
+    page.js(f"T.set({json.dumps({entity: {'state': state}})})")
+
+
+def disabled(page: Browser, selector: str) -> bool:
+    """Whether everything that matches is disabled (or nothing is: a mix fails the test)."""
+    states = page.js(f"[...T.card.shadowRoot.querySelectorAll({json.dumps(selector)})].map((e) => e.disabled)")
+    assert len(set(states)) == 1, (selector, states)
+    return states[0]
+
+
+def displayed(page: Browser, selector: str) -> bool:
+    return page.js(f"T.q({json.dumps(selector)}).getClientRects().length > 0")
+
+
+def set_custom_mode(page: Browser, mode: str = "custom_1") -> None:
+    """A custom picture mode, as the integration reports it: its settings are available."""
+    changes = {PICTURE_MODE: {"state": mode}, PICTURE_RESET: {"state": "unknown"}}
+    changes |= {f"number.lspx_p1_{key}": {"state": str(value)} for key, value in PICTURE_SLIDERS.items()}
+    page.js(f"T.set({json.dumps(changes)})")
+
+
+def test_picture_settings_only_in_custom_modes(page: Browser) -> None:
+    """The sliders and their reset show for a custom picture mode, a choice still waiting included."""
+    mount(page, layout="full", manual=True)
+    assert page.js("[...T.card.shadowRoot.querySelectorAll('.sliders input')].map((i) => i.dataset.slider)") == list(
+        PICTURE_SLIDERS
+    )
+    parts = [*(f'input[data-slider="{key}"]' for key in PICTURE_SLIDERS), "[data-action=picture_reset]"]
+    assert not any(displayed(page, part) for part in parts)
+    page.js("T.click('[data-segments=picture_mode] [data-option=custom_2]')")
+    assert all(displayed(page, part) for part in parts)
+    assert all(disabled(page, part) for part in parts)  # until the projector is in that mode
+    page.js("T.reject(0)")
+    assert not any(displayed(page, part) for part in parts)
+    set_custom_mode(page)
+    assert all(displayed(page, part) for part in parts)
+    assert not any(disabled(page, part) for part in parts)
+    values = {key: page.js(f"T.q('[data-value={key}]').textContent") for key in PICTURE_SLIDERS}
+    assert values == {key: str(value) for key, value in PICTURE_SLIDERS.items()}
+
+
+@pytest.mark.parametrize("key", PICTURE_SLIDERS)
+def test_picture_slider_waits_for_the_mode(page: Browser, key: str) -> None:
+    """Picture settings share a lane: a slider moved right after choosing the other custom mode goes out after it."""
+    mount(page, layout="full", manual=True)
+    set_custom_mode(page, "custom_1")
+    page.js("T.click('[data-segments=picture_mode] [data-option=custom_2]')")
+    assert not disabled(page, f"input[data-slider={key}]")
+    highest = int(page.js(f"T.q('[data-slider={key}]').max"))
+    page.js(f"T.slide('{key}', {highest})")
+    assert [c[0] for c in calls(page)] == ["select.select_option"]
+    page.js("T.resolve(0)")
+    assert calls(page)[1:] == [("number.set_value", "pending", {"value": highest})]
+    assert page.js("T.calls[1].data.entity_id") == f"number.lspx_p1_{key}"
+
+
+def test_picture_reset(page: Browser) -> None:
+    mount(page, layout="full", manual=True)
+    set_custom_mode(page)
+    reset = "[data-action=picture_reset]"
+    assert not disabled(page, reset)
+    page.js(f"T.click('{reset}')")
+    assert page.js("T.calls.map((c) => [c.domain, c.service, c.data])") == [
+        ["button", "press", {"entity_id": PICTURE_RESET}]
+    ]
+    page.js("T.reject(0, 'Projector did not answer')")
+    assert page.js("T.notifications") == ["Projector did not answer"]
+    set_state(page, PICTURE_RESET, "unavailable")
+    assert disabled(page, reset)
+
+
+# --- sliders, step buttons and Auto -----------------------------------------------------------------
+
+KEYSTONE = "number.lspx_p1_keystone"
+
+
+@pytest.mark.parametrize(
+    ("key", "start", "direction", "expected"),
+    [
+        ("volume", 30, 1, 35),
+        ("volume", 30, -1, 25),
+        ("volume", 98, 1, 100),
+        ("volume", 3, -1, 0),
+        ("brightness", 70, 1, 75),
+        ("brightness", 42, -1, 40),
+        ("focus", 0, -1, -5),
+        ("focus", 147, 1, 149),
+        ("keystone", 0, 1, 1),
+        ("keystone", -29, -1, -30),
+    ],
+)
+def test_step_buttons(page: Browser, key: str, start: int, direction: int, expected: int) -> None:
+    """Each step button moves its setting by its step, within the setting's range."""
+    mount(page, manual=True)
+    if key == "volume":
+        page.js(f"T.set({{'media_player.lspx_p1': {{attributes: {{volume_level: {start / 100}}}}}}})")
+    else:
+        set_state(page, f"number.lspx_p1_{key}", str(start))
+    page.js(f"T.click('[data-step={key}][data-dir=\"{direction}\"]')")
+    assert page.js(f"T.q('[data-value={key}]').textContent") == str(expected)
+    assert page.js(f"T.q('input[data-slider={key}]').value") == str(expected)
+    if key == "volume":
+        assert calls(page) == [("media_player.volume_set", "pending", {"volume_level": expected / 100})]
+    else:
+        assert calls(page) == [("number.set_value", "pending", {"value": expected})]
+        assert page.js("T.calls[0].data.entity_id") == f"number.lspx_p1_{key}"
+
+
+def test_step_button_at_the_end_of_the_range(page: Browser) -> None:
+    """Nothing is sent when the setting is already there."""
+    mount(page, manual=True)
+    set_state(page, KEYSTONE, "-30")
+    page.js("T.click('[data-step=keystone][data-dir=\"-1\"]')")
+    assert page.js("T.q('[data-value=keystone]').textContent") == "-30"
+    assert shown(page)["pending"] == []
+    assert calls(page) == []
+
+
+def test_slider_fill(page: Browser) -> None:
+    """The track is coloured up to the knob."""
+    mount(page)
+    fill = "T.q('input[data-slider={}]').style.getPropertyValue('--pct')"
+    assert page.js(fill.format("volume")) == "30%"
+    assert page.js(fill.format("brightness")) == "50%"  # 70 in 40 to 100
+    page.js("T.slide('brightness', 100)")
+    assert page.js(fill.format("brightness")) == "100%"
+
+
+def test_compact_volume(page: Browser) -> None:
+    """The compact layout's volume has step buttons too; at 0 the quieter one shows a muted speaker."""
+    mount(page, layout="compact", manual=True)
+    icon = "T.q('[data-ref=volume-down]').icon"
+    assert page.js(icon) == "mdi:volume-medium"
+    page.js("T.set({'media_player.lspx_p1': {attributes: {volume_level: 0.05}}})")
+    page.js("T.click('[data-step=volume][data-dir=\"-1\"]')")
+    assert calls(page) == [("media_player.volume_set", "pending", {"volume_level": 0})]
+    assert page.js(icon) == "mdi:volume-mute"
+    set_state(page, "media_player.lspx_p1", "off")
+    assert page.js(icon) == "mdi:volume-medium"
+
+
+def test_keystone_reset(page: Browser) -> None:
+    """Reset shows 0 at once and presses the integration's button; there is nothing to reset at 0."""
+    mount(page, manual=True)
+    reset = "[data-action=keystone_reset]"
+    assert disabled(page, reset)
+    set_state(page, KEYSTONE, "7")
+    assert not disabled(page, reset)
+    page.js(f"T.click('{reset}')")
+    assert page.js("T.q('[data-value=keystone]').textContent") == "0"
+    assert disabled(page, reset)
+    assert page.js("T.calls.map((c) => [c.domain, c.service, c.data])") == [
+        ["button", "press", {"entity_id": "button.lspx_p1_reset_keystone"}]
+    ]
+    page.js("T.reject(0)")
+    assert page.js("T.q('[data-value=keystone]').textContent") == "7"
+    set_state(page, "button.lspx_p1_reset_keystone", "unavailable")
+    assert disabled(page, reset)
+
+
+@pytest.mark.parametrize("key", ["brightness", "focus", "keystone"])
+def test_unavailable_setting_is_disabled(page: Browser, key: str) -> None:
+    """One setting that cannot be read is disabled on its own, with a dash for its value."""
+    mount(page)
+    set_state(page, f"number.lspx_p1_{key}", "unavailable")
+    assert disabled(page, f"input[data-slider={key}]")
+    assert disabled(page, f"[data-step={key}]")
+    assert page.js(f"T.q('[data-value={key}]').textContent") == "\N{EN DASH}"
+    assert not disabled(page, "input[data-slider=volume]")
+
+
+def test_nothing_but_power_works_in_standby(page: Browser) -> None:
+    """Every control is disabled in standby and while the projector is unreachable, and works again once it is on."""
+    mount(page, layout="full")
+    set_custom_mode(page)
+    set_state(page, KEYSTONE, "7")  # so that there is something to reset
+    controls = {
+        "input[data-slider]": 4 + len(PICTURE_SLIDERS),
+        "button[data-step]": 8,
+        "input[data-toggle]": 4,
+        "[data-segments] button": 9,
+        "[data-action=keystone_reset]": 1,
+        "[data-action=picture_reset]": 1,
+    }
+    for selector, count in controls.items():
+        assert page.js(f"T.card.shadowRoot.querySelectorAll('{selector}').length") == count, selector
+    for state in ("off", "on", "unavailable"):
+        set_state(page, "media_player.lspx_p1", state)
+        for selector in controls:
+            assert disabled(page, selector) is (state != "on"), (state, selector)
+        assert disabled(page, "[data-action=power]") is (state == "unavailable")
+
+
+@pytest.mark.parametrize("key", ["auto_brightness", "auto_focus", "auto_rotation", "xloud"])
+def test_toggles(page: Browser, key: str) -> None:
+    mount(page, manual=True)
+    entity = f"switch.lspx_p1_{key}"
+    box = f'input[data-toggle="{key}"]'
+    for state, service in (("off", "turn_on"), ("on", "turn_off")):
+        set_state(page, entity, state)
+        assert page.js(f"T.q('{box}').checked") is (state == "on")
+        page.js(f"T.click('{box}')")
+        assert page.js(f"T.q('{box}').checked") is (state == "off")
+        assert page.js("(({domain, service, data}) => [domain, service, data])(T.calls.at(-1))") == [
+            "switch",
+            service,
+            {"entity_id": entity},
+        ]
+        page.js("T.reject(T.calls.length - 1)")
+        assert page.js(f"T.q('{box}').checked") is (state == "on")
+    set_state(page, entity, "unavailable")
+    assert disabled(page, box)
+
+
+@pytest.mark.parametrize("key", ["brightness", "focus"])
+def test_auto_dims_its_slider(page: Browser, key: str) -> None:
+    """While Auto is on its slider is dimmed, but still works (moving it switches Auto off)."""
+    mount(page)
+    slider = f"input[data-slider={key}]"
+    for state in ("on", "off"):
+        set_state(page, f"switch.lspx_p1_auto_{key}", state)
+        assert page.js(f"T.q('{slider}').classList.contains('dim')") is (state == "on")
+        assert not disabled(page, slider)
+
+
+# --- entities, languages and the dashboard's grid ---------------------------------------------------
+
+
+def test_every_entity_key_exists_in_the_integration(page: Browser) -> None:
+    """The card finds entities by translation key, or by the end of the entity id made from the English name."""
+    entities = json.loads((TRANSLATIONS / "en.json").read_text())["entity"]
+    names = {key: entity.get("name") for platform in entities.values() for key, entity in platform.items()}
+    keys = page.js("KEYS")
+    assert keys.pop("projector") == []  # the card's own entity
+    assert keys.pop("battery") == ["_battery"]  # no translation key (see the next test)
+    for key, suffixes in keys.items():
+        assert key in names, key
+        assert f"_{names[key].lower().replace(' ', '_')}" in suffixes, key
+
+
+def test_battery_found_by_device_class(page: Browser) -> None:
+    """The battery has no translation key; it is found whatever its entity id."""
+    page.js("ENTITIES.find(([id]) => id === 'sensor.lspx_p1_battery')[0] = 'sensor.renamed'")
+    mount(page, layout="compact")
+    assert page.js("T.q('[data-ref=battery] .level').textContent") == "80%"
+
+
+@pytest.mark.parametrize(
+    ("language", "volume", "clock"),
+    [
+        ("de", "Lautstärke", "Uhr 1"),
+        ("de-AT", "Lautstärke", "Uhr 1"),
+        ("pt-BR", "Volume", "Relógio 1"),
+        ("xx", "Volume", "Clock 1"),
+    ],
+)
+def test_language_fallback(page: Browser, language: str, volume: str, clock: str) -> None:
+    """A regional variant uses its language's words, an unknown language the English ones."""
+    mount(page, language=language)
+    assert page.js("T.q('.section:not(.sources) .title').textContent") == volume
+    assert page.js("T.q('[data-source=\"Clock 1\"]').textContent") == clock
+
+
+@pytest.mark.parametrize(("layout", "rows"), [("compact", 3), ("standard", 7), ("full", 12)])
+def test_grid_size(page: Browser, layout: str, rows: int) -> None:
+    mount(page, layout=layout)
+    assert page.js("T.card.getCardSize()") == rows
+    assert page.js("T.card.getGridOptions()") == {"columns": 12, "min_columns": 6, "rows": rows, "min_rows": rows}
+
+
+def test_grid_size_before_configuration(page: Browser) -> None:
+    assert page.js("document.createElement('sony-lspx-p1-card').getCardSize()") == 7
 
 
 # --- the media player's state arriving late ---------------------------------------------------------
@@ -1148,6 +1451,23 @@ def test_battery_unavailable_keeps_its_place(page: Browser) -> None:
     assert page.js("T.q('[data-ref=battery]').childElementCount") == 0
 
 
+@pytest.mark.parametrize(
+    ("level", "charge", "icon"),
+    [
+        ("80", "discharging", "mdi:battery-80"),
+        ("84", "charging", "mdi:battery-charging-80"),
+        ("100", "full", "mdi:battery-charging-100"),
+        ("100", "discharging", "mdi:battery"),
+        ("3", "discharging", "mdi:battery-outline"),
+        ("3", "charging", "mdi:battery-charging-outline"),
+    ],
+)
+def test_battery_icon(page: Browser, level: str, charge: str, icon: str) -> None:
+    mount(page, layout="compact")
+    page.js(f"T.set({json.dumps({BATTERY: {'state': level}, 'sensor.lspx_p1_charge_state': {'state': charge}})})")
+    assert page.js("T.q('[data-ref=battery] ha-icon').getAttribute('icon')") == icon
+
+
 def test_dialog_bar_keeps_battery_percentage(page: Browser) -> None:
     """The narrow-card rules leave the dialog's bar alone."""
     page.send("Emulation.setDeviceMetricsOverride", width=320, height=700, deviceScaleFactor=1, mobile=False)
@@ -1269,6 +1589,20 @@ def test_dialog_battery_opens_battery_dialog(page: Browser) -> None:
     page.js(f"{INNER}.querySelector('[data-ref=battery]').click()")
     assert page.js(f"{DIALOG}.open") is False
     assert page.js("moreInfo") == [{"entityId": "sensor.lspx_p1_battery"}]
+
+
+@pytest.mark.parametrize("key", ["Enter", " ", "a"])
+@pytest.mark.parametrize("part", ["details", "battery"])
+def test_header_works_from_the_keyboard(page: Browser, part: str, key: str) -> None:
+    """The name and the battery act as buttons: Enter and Space press them (without scrolling the page)."""
+    mount(page, layout="full")
+    page.js("window.moreInfo = []; document.addEventListener('hass-more-info', (e) => moreInfo.push(e.detail))")
+    selector = "[data-action=details]" if part == "details" else "[data-ref=battery]"
+    init = json.dumps({"key": key, "bubbles": True, "cancelable": True})
+    not_prevented = page.js(f"T.q('{selector}').dispatchEvent(new KeyboardEvent('keydown', {init}))")
+    opened = {"entityId": PROJECTOR, "view": "info"} if part == "details" else {"entityId": BATTERY}
+    assert not_prevented is (key == "a")
+    assert page.js("moreInfo") == ([] if key == "a" else [opened])
 
 
 def test_dialog_power_button(page: Browser) -> None:
