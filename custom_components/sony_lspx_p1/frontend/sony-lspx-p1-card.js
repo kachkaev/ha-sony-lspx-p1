@@ -602,8 +602,8 @@ class SonyLspxP1Card extends HTMLElement {
     const message = (await this._translatedError(err)) || err?.message || err?.error?.message || String(err);
     // From the dialog's card only while the dialog is open: closed, its events reach nothing.
     const target = this.isConnected ? this : this._owner || this;
-    target.dispatchEvent(new CustomEvent("hass-notification", { detail: { message, duration: 10000 }, bubbles: true, composed: true }));
-    target.dispatchEvent(new CustomEvent("haptic", { detail: "failure", bubbles: true, composed: true }));
+    fire(target, "hass-notification", { message, duration: 10000 });
+    fire(target, "haptic", "failure");
   }
 
   /** The error in the user's language, as Home Assistant's own toast shows it; nothing if it has no translation. */
@@ -660,29 +660,11 @@ class SonyLspxP1Card extends HTMLElement {
       return;
     }
     const embedded = !!this._config._embedded;
-    // In the dialog the name opens Home Assistant's own entity dialog (the card there is "full").
-    const info = `
-          <div class="info" data-action="details" role="button" tabindex="0">
-            ${embedded ? "" : `<ha-icon class="icon" data-ref="icon" icon="mdi:projector"></ha-icon>`}
-            <div class="titles"><div class="name" data-ref="name"></div><span class="state" data-ref="state"></span></div>
-          </div>`;
-    const batteryChip = `<span class="battery-chip" data-ref="battery" role="button" tabindex="0"></span>`;
-    const power = `<button class="power" data-action="power"><ha-icon icon="mdi:power"></ha-icon></button>`;
     const sources = this._state("projector")?.attributes.source_list || [];
     const chips = `<div class="chips" data-ref="source-chips" role="listbox" aria-label="${this._t("source")}">${sources
       .map((x) => `<button data-source="${x}" role="option">${this._sourceLabel(x)}</button>`)
       .join("")}</div>`;
-    if (embedded) {
-      const localize = (key, fallback) => this._hass.localize?.(key) || fallback;
-      const barButton = (action, icon, key, fallback) =>
-        `<button data-dialog="${action}" title="${localize(key, fallback)}" aria-label="${localize(key, fallback)}"><ha-icon icon="${icon}"></ha-icon></button>`;
-      parts.push(`<div class="header bar">
-        ${barButton("close", "mdi:close", "ui.common.close", "Close")}
-        ${info}${batteryChip}${power}
-        ${barButton("history", "mdi:chart-box-outline", "ui.dialogs.more_info_control.history", "History")}
-        ${barButton("settings", "mdi:cog-outline", "ui.dialogs.more_info_control.settings", "Settings")}
-      </div>`);
-    } else parts.push(`<div class="header">${info}${batteryChip}${power}</div>`);
+    parts.push(this._headerHtml(embedded));
     if (layout === "compact") {
       if (sources.length) parts.push(`<div class="compact-sources">${chips}</div>`);
       parts.push(`
@@ -742,6 +724,28 @@ class SonyLspxP1Card extends HTMLElement {
     this._bind();
   }
 
+  /** The card's first line; in the dialog (`embedded`) it is the dialog's bar. */
+  _headerHtml(embedded) {
+    // In the dialog the name opens Home Assistant's own entity dialog (the card there is "full").
+    const info = `
+          <div class="info" data-action="details" role="button" tabindex="0">
+            ${embedded ? "" : `<ha-icon class="icon" data-ref="icon" icon="mdi:projector"></ha-icon>`}
+            <div class="titles"><div class="name" data-ref="name"></div><span class="state" data-ref="state"></span></div>
+          </div>`;
+    const batteryChip = `<span class="battery-chip" data-ref="battery" role="button" tabindex="0"></span>`;
+    const power = `<button class="power" data-action="power"><ha-icon icon="mdi:power"></ha-icon></button>`;
+    if (!embedded) return `<div class="header">${info}${batteryChip}${power}</div>`;
+    const localize = (key, fallback) => this._hass.localize?.(key) || fallback;
+    const barButton = (action, icon, key, fallback) =>
+      `<button data-dialog="${action}" title="${localize(key, fallback)}" aria-label="${localize(key, fallback)}"><ha-icon icon="${icon}"></ha-icon></button>`;
+    return `<div class="header bar">
+      ${barButton("close", "mdi:close", "ui.common.close", "Close")}
+      ${info}${batteryChip}${power}
+      ${barButton("history", "mdi:chart-box-outline", "ui.dialogs.more_info_control.history", "History")}
+      ${barButton("settings", "mdi:cog-outline", "ui.dialogs.more_info_control.settings", "Settings")}
+    </div>`;
+  }
+
   _autoBox(key, label = this._t("auto")) {
     if (!this._ids[key]) return "";
     return `<label class="auto">${label}<input type="checkbox" data-toggle="${key}"></label>`;
@@ -769,15 +773,7 @@ class SonyLspxP1Card extends HTMLElement {
 
   _bind() {
     const root = this.shadowRoot;
-    root.querySelectorAll("[data-action=details]").forEach((el) => {
-      el.addEventListener("click", () => this._openDetails());
-      el.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          this._openDetails();
-        }
-      });
-    });
+    root.querySelectorAll("[data-action=details]").forEach((el) => onActivate(el, () => this._openDetails()));
     // The dialog's bar (see _openDetails): closing is up to the dialog; the other views are Home Assistant's.
     root.querySelectorAll("[data-dialog]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -785,52 +781,10 @@ class SonyLspxP1Card extends HTMLElement {
         else this._moreInfo(b.dataset.dialog);
       }),
     );
-    const battery = root.querySelector("[data-ref=battery]");
-    const openBattery = () => {
-      if (!this._ids.battery) return;
-      this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._ids.battery }, bubbles: true, composed: true }));
-    };
-    battery?.addEventListener("click", openBattery);
-    battery?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openBattery();
-      }
+    onActivate(root.querySelector("[data-ref=battery]"), () => {
+      if (this._ids.battery) fire(this, "hass-more-info", { entityId: this._ids.battery });
     });
-    const strip = root.querySelector("[data-ref=source-chips]");
-    if (strip) {
-      strip.querySelectorAll("button").forEach((b) =>
-        b.addEventListener("click", () =>
-          this._act(
-            "source",
-            b.dataset.source,
-            (source) => this._call("media_player", "select_source", "projector", { source }),
-            SOURCE_HOLD_MS,
-          ),
-        ),
-      );
-      strip.addEventListener("scroll", () => updateFades(strip), { passive: true });
-      // Once the user scrolls the strip, leave it where they put it until the source changes.
-      for (const type of ["pointerdown", "touchstart", "wheel"]) {
-        strip.addEventListener(type, () => (strip._touched = true), { passive: true });
-      }
-      // A mouse wheel scrolls the strip sideways.
-      strip.addEventListener(
-        "wheel",
-        (e) => {
-          if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || strip.scrollWidth <= strip.clientWidth) return;
-          e.preventDefault();
-          strip.scrollLeft += e.deltaY;
-        },
-        { passive: false },
-      );
-      // The first layout pass may not have the final width yet: centre again until the user scrolls.
-      this._stripObserver = new ResizeObserver(() => {
-        if (!strip._touched) centerSelected(strip, false);
-        updateFades(strip);
-      });
-      this._stripObserver.observe(strip);
-    }
+    this._bindSources();
     root.querySelectorAll("[data-action=power]").forEach((b) =>
       b.addEventListener("click", () => {
         this._act("power", !this._shown("power"), (on) =>
@@ -876,22 +830,51 @@ class SonyLspxP1Card extends HTMLElement {
         ),
       ),
     );
-    root.querySelectorAll("[data-segments=rotation] button").forEach((b) =>
+    root.querySelectorAll("[data-segments=rotation] button").forEach((b) => this._bindOption(b, "rotation"));
+  }
+
+  /** The source chips: choosing one, and scrolling the strip. */
+  _bindSources() {
+    const strip = this.shadowRoot.querySelector("[data-ref=source-chips]");
+    if (!strip) return;
+    strip.querySelectorAll("button").forEach((b) =>
       b.addEventListener("click", () =>
-        this._act("rotation", b.dataset.option, (option) =>
-          this._call("select", "select_option", "rotation", { option }),
+        this._act(
+          "source",
+          b.dataset.source,
+          (source) => this._call("media_player", "select_source", "projector", { source }),
+          SOURCE_HOLD_MS,
         ),
       ),
     );
+    strip.addEventListener("scroll", () => updateFades(strip), { passive: true });
+    // Once the user scrolls the strip, leave it where they put it until the source changes.
+    for (const type of ["pointerdown", "touchstart", "wheel"]) {
+      strip.addEventListener(type, () => (strip._touched = true), { passive: true });
+    }
+    // A mouse wheel scrolls the strip sideways.
+    strip.addEventListener(
+      "wheel",
+      (e) => {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || strip.scrollWidth <= strip.clientWidth) return;
+        e.preventDefault();
+        strip.scrollLeft += e.deltaY;
+      },
+      { passive: false },
+    );
+    // The first layout pass may not have the final width yet: centre again until the user scrolls.
+    this._stripObserver = new ResizeObserver(() => {
+      if (!strip._touched) centerSelected(strip, false);
+      updateFades(strip);
+    });
+    this._stripObserver.observe(strip);
   }
 
   // --- details dialog ------------------------------------------------------
 
   _moreInfo(view) {
     // Home Assistant's own entity dialog; view is "info", "history", "settings" or "related".
-    this.dispatchEvent(
-      new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity, view }, bubbles: true, composed: true }),
-    );
+    fire(this, "hass-more-info", { entityId: this._config.entity, view });
   }
 
   _openDetails() {
@@ -1171,13 +1154,7 @@ class SonyLspxP1Card extends HTMLElement {
       modeBox.innerHTML = options
         .map((o) => `<button data-option="${o}">${this._optionLabel(mode, o)}</button>`)
         .join("");
-      modeBox.querySelectorAll("button").forEach((b) =>
-        b.addEventListener("click", () =>
-          this._act("picture_mode", b.dataset.option, (option) =>
-            this._call("select", "select_option", "picture_mode", { option }),
-          ),
-        ),
-      );
+      modeBox.querySelectorAll("button").forEach((b) => this._bindOption(b, "picture_mode"));
     }
     modeBox.querySelectorAll("button").forEach((b) => this._refreshOption(b, "picture_mode", on));
     const custom = String(this._shown("picture_mode")).startsWith("custom");
@@ -1189,7 +1166,14 @@ class SonyLspxP1Card extends HTMLElement {
     if (reset) reset.disabled = !on || !this._usable("picture_reset");
   }
 
-  /** One button of a select shown as a row of buttons (screen rotation, picture mode). */
+  /** Let one button of a select shown as a row of buttons (screen rotation, picture mode) choose its option. */
+  _bindOption(button, key) {
+    button.addEventListener("click", () =>
+      this._act(key, button.dataset.option, (option) => this._call("select", "select_option", key, { option })),
+    );
+  }
+
+  /** Show on such a button whether its option is the chosen one. */
   _refreshOption(button, key, on) {
     const selected = this._shown(key) === button.dataset.option;
     button.classList.toggle("selected", selected);
@@ -1204,6 +1188,22 @@ class SonyLspxP1Card extends HTMLElement {
     if (translated && translated !== option) return translated;
     return option.replace(/_(\d)$/, " $1").replace(/^./, (c) => c.toUpperCase()).replace("_", " ");
   }
+}
+
+/** Send an event to Home Assistant's frontend, out of the card's shadow root. */
+function fire(element, type, detail) {
+  element.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
+}
+
+/** Call `action` when `element`, which acts as a button, is clicked or pressed with Enter or Space. */
+function onActivate(element, action) {
+  element.addEventListener("click", () => action());
+  element.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      action();
+    }
+  });
 }
 
 // A chip cut by the card edge must show past the fade and hide a little, so it reads as cut off.
