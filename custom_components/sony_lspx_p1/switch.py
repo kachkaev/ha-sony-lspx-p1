@@ -89,7 +89,6 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     async_add_entities(LSPXSwitch(coordinator, d) for d in SWITCHES)
     web_settings = coordinator.web_settings
-    assert web_settings is not None  # set up with the coordinator
     async_add_entities(LSPXTimerSwitch(web_settings, key, tag) for key, tag in TIMER_SWITCHES.items())
 
 

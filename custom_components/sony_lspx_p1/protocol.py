@@ -644,6 +644,10 @@ class ProjectorState:
     # hour into standby. Its other reads were skipped in this poll (with an error each), so the poll stays short.
     main_board_asleep: bool = False
 
+    def shows_poster(self, *posters: int) -> bool:
+        """Whether, by this state, the projector is on and shows one of ``posters``."""
+        return bool(self.power) and self.app_state == AppState.POSTER and self.poster in posters
+
 
 # Fields read on every poll: attribute -> (opcode, decoder)
 STATE_READS: dict[str, tuple[Op, Callable[[bytes], object]]] = {

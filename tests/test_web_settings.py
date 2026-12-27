@@ -23,7 +23,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from pytest_homeassistant_custom_component.components.diagnostics import get_diagnostics_for_config_entry
 
 from custom_components.sony_lspx_p1 import clock, tunnel, web_api, web_settings
-from custom_components.sony_lspx_p1.entity import LSPXWebEntity
 from custom_components.sony_lspx_p1.protocol import ErrorCode
 
 from .fake_projector import FakeBleakClient, FakeProjector
@@ -95,13 +94,6 @@ async def frozen(hass: HomeAssistant) -> Generator[Clock]:
 
 
 @pytest.fixture
-def enabled() -> Generator[None]:
-    """The timer entities enabled, as a user would do on the device page."""
-    with patch.object(LSPXWebEntity, "_attr_entity_registry_enabled_default", True):
-        yield
-
-
-@pytest.fixture
 def poster(projector: FakeProjector) -> FakeProjector:
     """On, showing the Window poster, on no home Wi-Fi (as one real projector)."""
     projector.topology, projector.app_state, projector.poster = 16, 0x10, 6
@@ -169,7 +161,7 @@ async def test_defaults(hass: HomeAssistant, poster: FakeProjector, store: FakeS
     assert sorted(settings_requests(poster)) == [("GET", POSTER_RESUME), ("GET", DURATION)]
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_reads_the_timers(hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start) -> None:
     add_daily(store, "timer_on", time(20, 15))
     add_daily(store, "timer_off", time(23, 0))
@@ -183,7 +175,7 @@ async def test_reads_the_timers(hass: HomeAssistant, poster: FakeProjector, stor
     assert store.calls("POST", TIMERS) == []  # not due for renewal yet
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_read_hourly_on_a_poster_and_kept_meanwhile(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -217,7 +209,7 @@ async def test_read_hourly_on_a_poster_and_kept_meanwhile(
     assert len(settings_requests(poster)) == reads + 6
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "no_retry_delay")
 async def test_unavailable_when_polls_fail(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:
@@ -233,7 +225,7 @@ async def test_unavailable_when_polls_fail(
     assert state(hass, INITIAL_MODE) == "poster"
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_a_setting_not_answered_costs_a_request_a_day(
     hass: HomeAssistant,
     *,
@@ -306,7 +298,7 @@ async def test_bluetooth_link_failing_while_reading(
     assert status["poster_duration"]["failures"] == 0
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_switched_off_by_its_button_while_reading(
     hass: HomeAssistant,
     poster: FakeProjector,
@@ -342,7 +334,7 @@ async def test_switched_off_by_its_button_while_reading(
     assert len(settings_requests(poster)) == reads + 3
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_without_the_tunnel(hass: HomeAssistant, poster: FakeProjector, start: Start) -> None:
     """A projector without the tunnel (never seen): unavailable, and a change says why."""
     poster.tunnel = None
@@ -361,7 +353,7 @@ async def test_without_the_tunnel(hass: HomeAssistant, poster: FakeProjector, st
 # --- Changing the timers --------------------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_switch_on_and_off(hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start) -> None:
     entry = await start()
     assert state(hass, OFF_SWITCH) == STATE_OFF
@@ -391,7 +383,7 @@ async def test_switch_on_and_off(hass: HomeAssistant, poster: FakeProjector, sto
     assert diagnostics(entry)["pending_timers"] == {}
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_changing_the_time_of_a_timer_that_is_on(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:
@@ -405,7 +397,7 @@ async def test_changing_the_time_of_a_timer_that_is_on(
     assert len(store.calls("DELETE", f"{TIMERS}/*")) == 7
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_switching_on_needs_a_time(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:
@@ -416,7 +408,7 @@ async def test_switching_on_needs_a_time(
     assert store.calls("POST", TIMERS) == []
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_time_restored_after_restart(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:
@@ -428,7 +420,7 @@ async def test_time_restored_after_restart(
     assert store.times("timer_on")[0] == wall_clock(2026, 7, 1, 7, 10)
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_a_change_that_stopped_part_way_is_finished_later(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -459,7 +451,7 @@ async def test_a_change_that_stopped_part_way_is_finished_later(
     assert diagnostics(entry)["pending_timers"] == {}
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_a_failed_change_is_given_up_after_a_day(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -485,7 +477,7 @@ async def test_a_failed_change_is_given_up_after_a_day(
     assert diagnostics(entry)["pending_timers"] == {}
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_a_bounded_number_deleted_each_time(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -510,7 +502,7 @@ async def test_a_bounded_number_deleted_each_time(
     assert diagnostics(entry)["pending_timers"] == {}
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_renewal_writes_only_what_is_missing(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -539,7 +531,7 @@ async def test_renewal_writes_only_what_is_missing(
     assert state(hass, ON_TIME) == "20:00:00"
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_untidy_timer_written_again(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:
@@ -549,7 +541,7 @@ async def test_untidy_timer_written_again(
     assert store.times("timer_on") == [wall_clock(2026, 7, day, 7, 0) for day in range(1, 8)]
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_failing_renewal_keeps_the_timers(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:
@@ -561,7 +553,7 @@ async def test_failing_renewal_keeps_the_timers(
     assert (status["failures"], status["last_error"]) == (1, "HTTP 500")
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_bluetooth_link_failing_while_writing(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -586,7 +578,7 @@ async def test_bluetooth_link_failing_while_writing(
         assert diagnostics(entry)["timer_writes"]["failures"] == 0  # a Bluetooth link that fails does not count
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_writes_that_keep_failing_are_tried_daily(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -605,7 +597,7 @@ async def test_writes_that_keep_failing_are_tried_daily(
     assert len(store.times("timer_on")) == 7
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_delete_refused_by_the_tunnel(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -627,7 +619,7 @@ async def test_delete_refused_by_the_tunnel(
     assert diagnostics(entry)["reads"]["timers"]["last_success"] == "2026-07-01T13:00:00+00:00"
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_link_failing_while_renewing_keeps_the_first_read(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:
@@ -645,7 +637,7 @@ async def test_link_failing_while_renewing_keeps_the_first_read(
     assert state(hass, ON_TIME) == "20:00:00"
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_a_time_change_that_stopped_part_way_is_not_undone(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -667,7 +659,7 @@ async def test_a_time_change_that_stopped_part_way_is_not_undone(
     assert state(hass, ON_TIME) == "06:00:00"
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_a_failed_change_found_done_is_forgotten(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
@@ -762,7 +754,7 @@ async def test_changes_in_any_source(
     assert store.poster_resume is False
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_changes_refused_in_standby(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:
@@ -783,7 +775,7 @@ async def test_changes_refused_in_standby(
     assert diagnostics(entry)["pending_timers"] == {}
 
 
-@pytest.mark.usefixtures("enabled")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default")
 async def test_diagnostics(
     hass: HomeAssistant, hass_client, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:

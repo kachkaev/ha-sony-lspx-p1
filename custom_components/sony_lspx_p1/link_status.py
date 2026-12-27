@@ -28,7 +28,7 @@ class LinkStatus(StrEnum):
     # macOS only), or the link is held elsewhere and the advertisements Home Assistant keeps are not old yet.
     NOT_ACCEPTING = "not_accepting"
     # It rejects Home Assistant (access denied), or drops every link Home Assistant's adapter makes with the bond it
-    # holds, poll after poll (coordinator.STALE_BOND_POLLS_BEFORE_REAUTH), as after its entry was deleted in Sony's
+    # holds, poll after poll (link_health.STALE_BOND_POLLS_BEFORE_REAUTH), as after its entry was deleted in Sony's
     # app: pairing again is needed.
     NOT_PAIRED = "not_paired"
     # Connected, but it does not answer (every command times out): its internal link may be stuck.
@@ -51,10 +51,8 @@ IN_USE_GUESS_FOR = 12 * 3600.0
 
 @dataclass(frozen=True, kw_only=True)
 class Observation:
-    """What a failed poll saw."""
+    """What a failed poll saw, unless the projector rejected Home Assistant or timed out: those have a status each."""
 
-    not_paired: bool = False  # the projector rejected Home Assistant (access denied)
-    busy: bool = False  # connected, but commands timed out
     connect_failed: bool = False  # no link (including no advertisement to connect with)
     out_of_slots: bool = False  # for want of a free connection slot on the adapters and proxies that hear it
     stale_bond: bool = False  # links dropped as they were made, while the host holds a bond
@@ -66,11 +64,9 @@ class Observation:
 
 
 def classify(seen: Observation) -> LinkStatus:
-    """The status for a failed poll."""
-    if seen.not_paired or seen.stale_bond:
+    """The status for a failed poll that saw this."""
+    if seen.stale_bond:
         return LinkStatus.NOT_PAIRED
-    if seen.busy:
-        return LinkStatus.NOT_RESPONDING
     if not seen.connect_failed:
         return LinkStatus.ERROR
     # Quiet first: Home Assistant reports a projector it no longer holds as out of connection slots too.

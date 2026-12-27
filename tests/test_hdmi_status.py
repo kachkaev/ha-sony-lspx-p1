@@ -8,7 +8,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
@@ -22,17 +21,6 @@ from .fake_projector import FakeProjector
 pytestmark = pytest.mark.usefixtures("mock_bluetooth", "mock_ble_lookup", "fake_connection")
 
 HDMI = "sensor.lspx_p1_1a2b_hdmi_status"
-
-
-@pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry):
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    yield config_entry
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-    await hass.async_block_till_done()
 
 
 def _hdmi_read_sent(projector: FakeProjector) -> asyncio.Event:
@@ -148,6 +136,7 @@ async def test_failed_read_keeps_the_status_and_stops_until_the_next_poll(
     assert hass.states.get(HDMI).state == "no_signal"
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_failed_poll_stops_them(hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector) -> None:
     coordinator = loaded.runtime_data
     await coordinator.async_refresh()
