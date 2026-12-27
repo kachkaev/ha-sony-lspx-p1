@@ -27,8 +27,11 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: LSPXCon
         "connected": coordinator.client.is_connected,
         # On, but the main board has not answered since it was switched on.
         "starting_up": coordinator.starting_up,
-        # Phone names often contain their owners' names.
-        "state": async_redact_data(dataclasses.asdict(coordinator.data), {"name"}) if coordinator.data else None,
+        # Phone names often contain their owners' names; the errors of failed reads may carry Bluetooth addresses.
+        "state": scrub(
+            async_redact_data(dataclasses.asdict(coordinator.data), {"name"}) if coordinator.data else None,
+            coordinator.client.address,
+        ),
         # Nothing here is asked of the projector: what Home Assistant hears of it, and what the link did since setup.
         "bluetooth": scrub(
             {
@@ -54,11 +57,15 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: LSPXCon
     # Recorded by the "Standby when HDMI has no signal" select as things happen; its error may carry addresses too.
     diagnostics["hdmi_standby"] = scrub(dict(coordinator.hdmi_standby), coordinator.client.address)
     if coordinator.weather is not None:
-        diagnostics["weather"] = {
-            **coordinator.weather.diagnostics(),
-            # Read here only, not on every poll: shows whether the projector keeps what was sent.
-            "projector_code": await _read_weather(coordinator),
-        }
+        # Its errors, and that of the read here, may carry addresses too.
+        diagnostics["weather"] = scrub(
+            {
+                **coordinator.weather.diagnostics(),
+                # Read here only, not on every poll: shows whether the projector keeps what was sent.
+                "projector_code": await _read_weather(coordinator),
+            },
+            coordinator.client.address,
+        )
     return diagnostics
 
 

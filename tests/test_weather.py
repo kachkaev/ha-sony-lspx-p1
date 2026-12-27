@@ -465,6 +465,25 @@ async def test_diagnostics_read_the_projector_code(
     assert client.stats.last_command_error == last_error
 
 
+async def test_diagnostics_leave_addresses_out_of_errors(
+    hass: HomeAssistant, on_weather: MockConfigEntry, hass_client
+) -> None:
+    """The errors of the Weather code (sent and read) and of a poll's failed reads may name the projector or a proxy."""
+    proxy = "11:22:33:44:55:66"
+    error = f"no backend for {ADDRESS} via proxy ({proxy}), /org/bluez/hci0/dev_{ADDRESS.replace(':', '_')}"
+    coordinator = on_weather.runtime_data
+    assert coordinator.weather is not None
+    coordinator.weather.last_error = error
+    coordinator.data.errors["controllers"] = error
+    with patch.object(coordinator.client, "get_weather", side_effect=BleakError(error)):
+        diag = await get_diagnostics_for_config_entry(hass, hass_client, on_weather)
+    redacted = "no backend for **REDACTED** via proxy (**REDACTED**), /org/bluez/hci0/dev_**REDACTED**"
+    assert diag["state"]["errors"] == {"controllers": redacted}
+    assert diag["weather"]["last_error"] == redacted
+    assert diag["weather"]["projector_code"] == f"error: BleakError: {redacted}"
+    assert diag["state"]["controllers"][0]["name"] == "**REDACTED**"
+
+
 async def test_sending_waits_for_the_projector_to_start_up(
     hass: HomeAssistant, on_weather: MockConfigEntry, projector: FakeProjector
 ) -> None:

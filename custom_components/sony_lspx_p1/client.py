@@ -569,7 +569,9 @@ class LSPXClient:
             await self._start_command_notifications(client)
             # The projector may send the last frame of the link before again now.
             self._copy_until = asyncio.get_running_loop().time() + DUPLICATE_WINDOW
-        except (BleakError, TimeoutError):
+        except (BleakError, TimeoutError, asyncio.CancelledError):
+            # Cancelled (by a timeout around the command) too: a link without notifications would be taken for a
+            # working one, and the next command on it would wait for a reply that cannot come.
             await self._drop()
             raise
         return client
