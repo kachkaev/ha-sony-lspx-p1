@@ -66,7 +66,7 @@ const WORDS = {
     posters: { Weather: "天気", clock: "時計{n}", "A day": "A day", Journey: "Journey", "Night dreams": "Night dreams", Window: "Window" } },
 };
 
-// Entity keys (translation keys used by the integration) -> fallback entity_id suffixes.
+// Entity keys (translation keys used by the integration) -> entity_id suffixes, for entities without a translation key.
 const KEYS = {
   projector: [],
   brightness: ["_brightness"],
@@ -373,7 +373,9 @@ class SonyLspxP1Card extends HTMLElement {
       if (!match && key === "battery") {
         match = siblings.find((e) => hass.states[e.entity_id]?.attributes.device_class === "battery");
       }
-      if (!match) match = siblings.find((e) => suffixes.some((s) => e.entity_id.endsWith(s)));
+      // By the entity id only where there is no translation key: with a key, it is another control's entity, and would
+      // stand in for a missing (disabled) one: "_picture_brightness" and "_auto_brightness" end with "_brightness" too.
+      if (!match) match = siblings.find((e) => !e.translation_key && suffixes.some((s) => e.entity_id.endsWith(s)));
       if (match) found[key] = match.entity_id;
     }
     return found;

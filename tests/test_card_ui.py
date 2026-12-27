@@ -731,6 +731,37 @@ def test_every_entity_key_exists_in_the_integration(page: Browser) -> None:
         assert f"_{names[key].lower().replace(' ', '_')}" in suffixes, key
 
 
+@pytest.mark.parametrize(
+    ("key", "entity", "others"),
+    [
+        ("brightness", "number.lspx_p1_brightness", ["focus", "keystone"]),
+        ("focus", "number.lspx_p1_focus", ["brightness", "keystone"]),
+        ("keystone", "number.lspx_p1_keystone", ["brightness", "focus"]),
+        ("rotation", "select.lspx_p1_screen_rotation", ["brightness", "focus", "keystone"]),
+    ],
+)
+def test_disabled_entity_leaves_its_control_out(page: Browser, key: str, entity: str, others: list[str]) -> None:
+    """Home Assistant leaves a disabled entity out of the registry list. Another one whose id ends the same way (Auto
+    or Picture brightness, Reset keystone) must not stand in for it."""
+    page.js(f"ENTITIES.splice(ENTITIES.findIndex(([id]) => id === '{entity}'), 1)")
+    mount(page, layout="full")
+    assert page.js(f"T.card._ids['{key}'] ?? null") is None
+    titles = page.js("[...T.card.shadowRoot.querySelectorAll('.title[data-label]')].map((e) => e.dataset.label)")
+    assert key not in titles
+    assert page.js(f"T.q('[data-slider={key}], [data-segments={key}]')") is None
+    assert set(others) <= set(titles)
+
+
+@pytest.mark.parametrize(
+    ("key", "entity"),
+    [("brightness", "number.lspx_p1_brightness"), ("rotation", "select.lspx_p1_screen_rotation")],
+)
+def test_entity_without_translation_key_found_by_its_id(page: Browser, key: str, entity: str) -> None:
+    page.js(f"ENTITIES.find(([id]) => id === '{entity}')[1] = null")
+    mount(page)
+    assert page.js(f"T.card._ids['{key}']") == entity
+
+
 def test_battery_found_by_device_class(page: Browser) -> None:
     """The battery has no translation key; it is found whatever its entity id."""
     page.js("ENTITIES.find(([id]) => id === 'sensor.lspx_p1_battery')[0] = 'sensor.renamed'")
