@@ -191,11 +191,12 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         self.power_read_at: float | None = None
         # Keeps the Weather poster in sync with a weather entity, when one is chosen in the options.
         self.weather: WeatherPoster | None = None
-        # Keeps the projector's clock in sync, through the Bluetooth tunnel.
-        self.clock: ClockSync | None = None
+        # Keeps the projector's clock in sync, through the Bluetooth tunnel. Set by async_setup_entry before the first
+        # poll, like the settings below (both are built from this coordinator).
+        self.clock: ClockSync
         # Settings of the projector's HTTP API, through the Bluetooth tunnel too (experimental).
-        self.web_settings: WebSettingsCoordinator | None = None
-        # What the "Standby when HDMI has no signal" select recorded, for diagnostics (select.py).
+        self.web_settings: WebSettingsCoordinator
+        # What the "Standby when HDMI has no signal" select recorded, for diagnostics (hdmi_standby.py).
         self.hdmi_standby: dict[str, Any] = {}
         # The last frame of each kind of notification since a poll last saw power or the source change, so that a
         # projector repeating itself cannot set off poll after poll.
@@ -242,7 +243,7 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
             # In the order they finished, the pending source included.
             for apply, result in self._applied[start:]:
                 apply(state, result)
-            if self._redrawing and state.power and state.app_state == AppState.POSTER and state.poster == REDRAW_POSTER:
+            if self._redrawing and state.shows_poster(REDRAW_POSTER):
                 state.poster = Poster.WEATHER
         except Exception as err:
             self._record_poll(began, err)
@@ -265,10 +266,8 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
             self._notified.clear()
         # Only starts a background task, if any; first, as it tells whether Clock 1 is the redraw's.
         left_by_redraw = self._restore_after_redraw(state, began)
-        if self.clock is not None:
-            self.clock.async_poll_done(state, left_by_redraw=left_by_redraw)  # likewise
-        if self.web_settings is not None:
-            self.web_settings.async_poll_done(state)  # likewise
+        self.clock.async_poll_done(state, left_by_redraw=left_by_redraw)  # likewise
+        self.web_settings.async_poll_done(state)  # likewise
         if self._watches_hdmi_status(state):
             self._cancel_hdmi_status_reads()  # those of a poll that overlapped this one
             self._hdmi_read_unsubs = [
@@ -555,6 +554,14 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         """Whether the projector is on and its main board has not shown what it shows since it was switched on."""
         return self._startup is not None
 
+    def main_board_ready(self, state: ProjectorState | None) -> bool:
+        """Whether ``state`` has the projector on with its main board up (answering what it shows, not starting up).
+
+        A poll asks with the state it just read, not stored yet; whether it is starting up is as of now.
+        The tunnel's HTTP API runs on the main board; it was never tried in standby, asleep or starting up.
+        """
+        return bool(state and state.power and state.app_state is not None and not self.starting_up)
+
     @property
     def shows_starting_up(self) -> bool:
         """What the media player says: starting up, or the poll made as the start-up ended still running.
@@ -734,13 +741,7 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
     def weather_poster_shown(self) -> bool:
         """Whether the last poll reached the projector and it is on, showing the Weather poster."""
         data = self.data
-        return bool(
-            self.last_update_success
-            and data is not None
-            and data.power
-            and data.app_state == AppState.POSTER
-            and data.poster == Poster.WEATHER
-        )
+        return self.last_update_success and data is not None and data.shows_poster(Poster.WEATHER)
 
     async def async_set_weather(self, code: int, *, redraw: bool = False, unless_held: bool = False) -> bool:
         """Send the Weather poster's code while it is shown; False if it is not. Raises HomeAssistantError.
@@ -849,7 +850,7 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         """
         if self._left_on_redraw_poster is _NOTHING_LEFT:
             return False
-        left_up = bool(state.power) and (state.app_state, state.poster) == (AppState.POSTER, REDRAW_POSTER)
+        left_up = state.shows_poster(REDRAW_POSTER)
         if self._left_on_redraw_poster is not self._source_choice:
             self._left_on_redraw_poster = _NOTHING_LEFT
             # A poll that read it while the source chosen is still being switched to: not appearing either.
