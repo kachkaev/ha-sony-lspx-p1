@@ -76,7 +76,7 @@ While they wait for the projector to start up, a source switch made while it is 
 4. Names and icon: `translations/en.json` and the tables and `build()` in `tools/translations.py` (then run it; see the translations skill), and `icons.json`.
 5. `tests/fake_projector.py`: the fake's answer, then a test (`loaded` in `tests/conftest.py` sets the integration up with the fake). `docs/protocol.md`: what is known, and whether a projector was seen doing it. The README's table of entities.
 
-**A setting behind the HTTP API:** the request in `web_api.py`, the setting in `web_settings.py` (`WebSettings`, `SETTINGS`, `READS`, a setter that goes through `_async_change`, and a line in `diagnostics()`), and an entity based on `LSPXWebEntity`, which is disabled by default. Only the settings of enabled entities are read.
+**A setting behind the HTTP API:** the request in `web_api.py`, the setting in `web_settings.py` (`WebSettings`, `SETTINGS`, `READS`, a setter that goes through `_async_change`, and a line in `diagnostics()`), and an entity based on `LSPXWebEntity` (disabled by default unless it says otherwise). Only the settings of enabled entities are read.
 
 **A control on the card:** add it to `KEYS` and to the card's markup, and update it in one of the `_refresh…(view)` methods, which `_refresh()` calls on every change. The card finds an entity by its device and `translation_key`, so renaming a translation key also changes the card. Change values through `_act()`, and put settings that affect each other in one lane (`LANES`). Words that Home Assistant does not translate go into `WORDS`, by hand in every language.
 
