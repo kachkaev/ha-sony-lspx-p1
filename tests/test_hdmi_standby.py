@@ -21,8 +21,8 @@ from pytest_homeassistant_custom_component.components.diagnostics import get_dia
 from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
 from custom_components.sony_lspx_p1.coordinator import LSPXCoordinator
+from custom_components.sony_lspx_p1.hdmi_standby import HDMI_STANDBY_RETRIES
 from custom_components.sony_lspx_p1.protocol import AppState
-from custom_components.sony_lspx_p1.select import HDMI_STANDBY_RETRIES
 
 from .fake_projector import FakeProjector
 
@@ -87,7 +87,9 @@ async def test_standby_after_the_delay_without_a_picture(
     await _after(hass, 5)
     assert projector.power != ON
     assert hass.states.get(MP).state == "off"
-    assert "HDMI has had no picture for 5 minutes: switching to standby" in caplog.text
+    # From the select platform's logger, which users' logger settings may name.
+    messages = [r.message for r in caplog.records if r.name == "custom_components.sony_lspx_p1.select"]
+    assert any("HDMI has had no picture for 5 minutes: switching to standby" in message for message in messages)
 
 
 @pytest.mark.parametrize("hdmi", [UNPLUGGED, [1, 0], [0, 0]], ids=["unplugged", "disconnected", "not set up"])

@@ -199,7 +199,7 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         self.clock: ClockSync
         # Settings of the projector's HTTP API, through the Bluetooth tunnel too (experimental).
         self.web_settings: WebSettingsCoordinator
-        # What the "Standby when HDMI has no signal" select recorded, for diagnostics (select.py).
+        # What the "Standby when HDMI has no signal" select recorded, for diagnostics (hdmi_standby.py).
         self.hdmi_standby: dict[str, Any] = {}
         # The last frame of each kind of notification since a poll last saw power or the source change, so that a
         # projector repeating itself cannot set off poll after poll.
