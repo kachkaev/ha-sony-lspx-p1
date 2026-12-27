@@ -112,10 +112,10 @@ const PICTURE_SLIDERS = [
   ["white_balance_blue", "mdi:alpha-b-circle-outline"],
 ];
 
-// How far one press of a slider's step buttons goes (the picture sliders have none).
+// How far one press of a slider's step buttons goes, for every slider that has them (the picture sliders do not).
 const STEPS = { volume: 5, brightness: 5, focus: 5, keystone: 1 };
 
-// Sliders with an Auto checkbox, which dims them.
+// Sliders with an Auto checkbox, which dims them and shares their lane (see LANES).
 const AUTO = { brightness: "auto_brightness", focus: "auto_focus" };
 
 // Each layout's height in the dashboard's grid.
@@ -138,8 +138,7 @@ const PULSE_AFTER_MS = 1000;
 // the earlier one's call (see _overtakes), nor does switching off (see _powerMayGo). Settings not listed here have
 // a lane of their own.
 const LANES = {
-  auto_brightness: "brightness",
-  auto_focus: "focus",
+  ...Object.fromEntries(Object.entries(AUTO).map(([slider, auto]) => [auto, slider])),
   auto_rotation: "rotation",
   picture_mode: "picture",
   ...Object.fromEntries(PICTURE_SLIDERS.map(([key]) => [key, "picture"])),
@@ -999,8 +998,8 @@ class SonyLspxP1Card extends HTMLElement {
     this._refreshPictureMode(view);
   }
 
-  // Each of these draws one part of the card from `view`, the projector's situation as _refresh works it out. A part
-  // that the layout leaves out is skipped.
+  // Each _refresh…(view) method below draws one part of the card from `view`, the projector's situation as _refresh
+  // works it out. A part that the layout leaves out is skipped.
 
   /** The state word, the name and the battery. */
   _refreshHeader({ projector, reachable, starting, unreachable }) {
@@ -1195,7 +1194,7 @@ class SonyLspxP1Card extends HTMLElement {
   }
 }
 
-/** Send an event to Home Assistant's frontend, out of the card's shadow root. */
+/** Send an event up to Home Assistant's frontend, through the shadow roots around the card. */
 function fire(element, type, detail) {
   element.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
 }
