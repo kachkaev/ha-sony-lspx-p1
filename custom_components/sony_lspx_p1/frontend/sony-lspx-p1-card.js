@@ -1000,13 +1000,28 @@ class SonyLspxP1Card extends HTMLElement {
     // it reports on, shows no source yet, and a source chosen meanwhile is held by the integration and applied
     // once the board is up (the chip stays chosen and pulses until then).
     const starting = sourcesOn && projector.attributes.starting_up === true;
+    const view = { projector, reachable, on, sourcesOn, starting, unreachable: this._unreachableText() };
+    this._refreshHeader(view);
+    this._refreshPower(view);
+    this._refreshSources(view);
+    root.querySelectorAll("[data-label]").forEach((el) => (el.textContent = this._label(el.dataset.label)));
+    this._refreshSliders(view);
+    this._refreshToggles(view);
+    this._refreshRotation(view);
+    this._refreshPictureMode(view);
+  }
 
+  // Each of these draws one part of the card from `view`, the projector's situation as _refresh works it out. A part
+  // that the layout leaves out is skipped.
+
+  /** The state word, the name and the battery. */
+  _refreshHeader({ projector, reachable, starting, unreachable }) {
+    const root = this.shadowRoot;
     // A word under the name always tells the state: On, Starting up, Standby or Unavailable. Like the controls,
     // it follows the power state the user chose. Any other state (unknown while Home Assistant starts) is Home
     // Assistant's own word for it. Unavailable gives way to why, when the Connection sensor knows (translated by
     // Home Assistant, as "Probably in use elsewhere"); the full text is the tooltip, as a narrow card cuts it.
     const stateEl = root.querySelector("[data-ref=state]");
-    const unreachable = this._unreachableText();
     if (stateEl) {
       const chosenOff = "power" in this._pending || projector.state === "off";
       stateEl.textContent = !reachable
@@ -1033,29 +1048,11 @@ class SonyLspxP1Card extends HTMLElement {
         chip.innerHTML = `<ha-icon icon="${icon}"></ha-icon><span class="level"><span>${known ? `${level}%` : "–"}</span></span>`;
       } else chip.innerHTML = "";
     }
-    // At volume 0 the "quieter" button shows a muted speaker.
-    const volumeDown = root.querySelector("[data-ref=volume-down]");
-    if (volumeDown) volumeDown.icon = on && this._shown("volume") === 0 ? "mdi:volume-mute" : "mdi:volume-medium";
-    const strip = root.querySelector("[data-ref=source-chips]");
-    if (strip) {
-      const current = this._shown("source");
-      strip.querySelectorAll("button").forEach((b) => {
-        b.classList.toggle("selected", b.dataset.source === current);
-        b.classList.toggle("pending", b.dataset.source === current && this._isPulsing("source"));
-        b.setAttribute("aria-selected", String(b.dataset.source === current));
-        b.disabled = !sourcesOn;
-      });
-      // Bring the selected source into view when it changes (not while the user scrolls around).
-      if (strip.dataset.shown !== String(current)) {
-        const first = strip.dataset.shown === undefined;
-        strip.dataset.shown = String(current);
-        strip._touched = false;
-        requestAnimationFrame(() => {
-          centerSelected(strip, !first);
-          updateFades(strip);
-        });
-      }
-    }
+  }
+
+  /** The power button, and the projector icon, coloured while on. */
+  _refreshPower({ reachable, on, starting, unreachable }) {
+    const root = this.shadowRoot;
     const powerShown = this._shown("power");
     root.querySelector("[data-ref=icon]")?.classList.toggle("on", powerShown);
     root.querySelectorAll("[data-action=power]").forEach((b) => {
@@ -1070,10 +1067,33 @@ class SonyLspxP1Card extends HTMLElement {
             ? this._t("on")
             : this._t("off");
     });
+  }
 
-    root.querySelectorAll("[data-label]").forEach((el) => (el.textContent = this._label(el.dataset.label)));
+  _refreshSources({ sourcesOn }) {
+    const strip = this.shadowRoot.querySelector("[data-ref=source-chips]");
+    if (!strip) return;
+    const current = this._shown("source");
+    strip.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("selected", b.dataset.source === current);
+      b.classList.toggle("pending", b.dataset.source === current && this._isPulsing("source"));
+      b.setAttribute("aria-selected", String(b.dataset.source === current));
+      b.disabled = !sourcesOn;
+    });
+    // Bring the selected source into view when it changes (not while the user scrolls around).
+    if (strip.dataset.shown !== String(current)) {
+      const first = strip.dataset.shown === undefined;
+      strip.dataset.shown = String(current);
+      strip._touched = false;
+      requestAnimationFrame(() => {
+        centerSelected(strip, !first);
+        updateFades(strip);
+      });
+    }
+  }
 
-    // Sliders
+  /** The sliders with their values and step buttons, and the keystone's reset. */
+  _refreshSliders({ on }) {
+    const root = this.shadowRoot;
     root.querySelectorAll("input[data-slider]").forEach((input) => {
       const key = input.dataset.slider;
       let value, min, max, enabled;
@@ -1102,8 +1122,17 @@ class SonyLspxP1Card extends HTMLElement {
       if (v) v.textContent = enabled && value != null && !Number.isNaN(value) ? value : "–";
       root.querySelectorAll(`button[data-step="${key}"]`).forEach((b) => (b.disabled = !enabled));
     });
+    // At volume 0 the "quieter" button shows a muted speaker.
+    const volumeDown = root.querySelector("[data-ref=volume-down]");
+    if (volumeDown) volumeDown.icon = on && this._shown("volume") === 0 ? "mdi:volume-mute" : "mdi:volume-medium";
+    const keystoneReset = root.querySelector("[data-action=keystone_reset]");
+    // Nothing to reset while the keystone is already 0.
+    if (keystoneReset) keystoneReset.disabled = !on || !this._usable("keystone_reset") || this._shown("keystone") === 0;
+  }
 
-    // Auto checkboxes and toggles; the manual slider is dimmed while Auto is on
+  /** Auto checkboxes and toggles; the manual slider is dimmed while Auto is on. */
+  _refreshToggles({ on }) {
+    const root = this.shadowRoot;
     root.querySelectorAll("input[data-toggle]").forEach((box) => {
       const key = box.dataset.toggle;
       box.checked = this._shown(key) === true;
@@ -1114,10 +1143,11 @@ class SonyLspxP1Card extends HTMLElement {
       const input = root.querySelector(`input[data-slider="${slider}"]`);
       input?.classList.toggle("dim", this._shown(auto) === true);
     }
+  }
 
-    // Rotation
+  _refreshRotation({ on }) {
     const rotation = this._state("rotation");
-    root.querySelectorAll("[data-segments=rotation] button").forEach((b) => {
+    this.shadowRoot.querySelectorAll("[data-segments=rotation] button").forEach((b) => {
       if (rotation) {
         const label = this._optionLabel(rotation, b.dataset.option);
         if (b.title !== label) {
@@ -1125,49 +1155,47 @@ class SonyLspxP1Card extends HTMLElement {
           b.setAttribute("aria-label", label);
         }
       }
-      const selected = this._shown("rotation") === b.dataset.option;
-      b.classList.toggle("selected", selected);
-      b.setAttribute("aria-pressed", String(selected));
-      b.classList.toggle("pending", selected && this._isPulsing("rotation"));
-      b.disabled = !on || !this._available("rotation");
+      this._refreshOption(b, "rotation", on);
     });
+  }
 
-    // Picture mode chips (built from the select's options, labelled by the entity's translations)
+  /** Picture mode chips (built from the select's options, labelled by the entity's translations) and its settings. */
+  _refreshPictureMode({ on }) {
+    const root = this.shadowRoot;
     const modeBox = root.querySelector("[data-segments=picture_mode]");
     const mode = this._state("picture_mode");
-    if (modeBox && mode) {
-      const options = mode.attributes.options || [];
-      if (modeBox.dataset.options !== options.join(",")) {
-        modeBox.dataset.options = options.join(",");
-        modeBox.innerHTML = options
-          .map((o) => `<button data-option="${o}">${this._optionLabel(mode, o)}</button>`)
-          .join("");
-        modeBox.querySelectorAll("button").forEach((b) =>
-          b.addEventListener("click", () =>
-            this._act("picture_mode", b.dataset.option, (option) =>
-              this._call("select", "select_option", "picture_mode", { option }),
-            ),
+    if (!modeBox || !mode) return;
+    const options = mode.attributes.options || [];
+    if (modeBox.dataset.options !== options.join(",")) {
+      modeBox.dataset.options = options.join(",");
+      modeBox.innerHTML = options
+        .map((o) => `<button data-option="${o}">${this._optionLabel(mode, o)}</button>`)
+        .join("");
+      modeBox.querySelectorAll("button").forEach((b) =>
+        b.addEventListener("click", () =>
+          this._act("picture_mode", b.dataset.option, (option) =>
+            this._call("select", "select_option", "picture_mode", { option }),
           ),
-        );
-      }
-      modeBox.querySelectorAll("button").forEach((b) => {
-        const selected = this._shown("picture_mode") === b.dataset.option;
-        b.classList.toggle("selected", selected);
-        b.setAttribute("aria-pressed", String(selected));
-        b.classList.toggle("pending", selected && this._isPulsing("picture_mode"));
-        b.disabled = !on || !this._available("picture_mode");
-      });
-      const custom = String(this._shown("picture_mode")).startsWith("custom");
-      const sliders = root.querySelector("[data-ref=picture-sliders]");
-      if (sliders) sliders.style.display = custom ? "" : "none";
-      const resetSection = root.querySelector("[data-ref=picture-reset-section]");
-      if (resetSection) resetSection.style.display = custom ? "" : "none";
-      const reset = root.querySelector("[data-action=picture_reset]");
-      if (reset) reset.disabled = !on || !this._usable("picture_reset");
+        ),
+      );
     }
-    const keystoneReset = root.querySelector("[data-action=keystone_reset]");
-    // Nothing to reset while the keystone is already 0.
-    if (keystoneReset) keystoneReset.disabled = !on || !this._usable("keystone_reset") || this._shown("keystone") === 0;
+    modeBox.querySelectorAll("button").forEach((b) => this._refreshOption(b, "picture_mode", on));
+    const custom = String(this._shown("picture_mode")).startsWith("custom");
+    const sliders = root.querySelector("[data-ref=picture-sliders]");
+    if (sliders) sliders.style.display = custom ? "" : "none";
+    const resetSection = root.querySelector("[data-ref=picture-reset-section]");
+    if (resetSection) resetSection.style.display = custom ? "" : "none";
+    const reset = root.querySelector("[data-action=picture_reset]");
+    if (reset) reset.disabled = !on || !this._usable("picture_reset");
+  }
+
+  /** One button of a select shown as a row of buttons (screen rotation, picture mode). */
+  _refreshOption(button, key, on) {
+    const selected = this._shown(key) === button.dataset.option;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+    button.classList.toggle("pending", selected && this._isPulsing(key));
+    button.disabled = !on || !this._available(key);
   }
 
   _optionLabel(stateObj, option) {
