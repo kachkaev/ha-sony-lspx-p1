@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Generator
+from collections.abc import AsyncGenerator, Generator
 from unittest.mock import PropertyMock, patch
 
 import pytest
 from bleak.backends.device import BLEDevice
 from bleak.backends.scanner import AdvertisementData
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_ADDRESS
+from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.sony_lspx_p1.client import make_ble_device
@@ -152,3 +154,24 @@ def entity_registry_enabled_by_default() -> Generator[None]:
 @pytest.fixture
 def config_entry() -> MockConfigEntry:
     return MockConfigEntry(domain=DOMAIN, unique_id=ADDRESS, data={CONF_ADDRESS: ADDRESS}, title="LSPX-P1 1A2B")
+
+
+@pytest.fixture
+async def loaded(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_bluetooth: None,
+    mock_ble_lookup: None,
+    fake_connection: list[FakeBleakClient],
+) -> AsyncGenerator[MockConfigEntry]:
+    """The integration set up with ``projector``, and unloaded after the test (which may have unloaded it itself).
+
+    It asks for the Bluetooth fixtures itself: a test's own usefixtures could otherwise set it up before a module's.
+    """
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
+    yield config_entry
+    assert await hass.config_entries.async_unload(config_entry.entry_id)
+    await hass.async_block_till_done()

@@ -36,17 +36,6 @@ MP = "media_player.lspx_p1_1a2b"
 USAGE = "sensor.lspx_p1_1a2b_usage_time"
 
 
-@pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry):
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    yield config_entry
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-    await hass.async_block_till_done()
-
-
 async def test_entities_reflect_projector(hass: HomeAssistant, loaded: MockConfigEntry) -> None:
     mp = hass.states.get(MP)
     assert mp.state == STATE_ON

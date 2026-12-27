@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, PropertyMock, patch
 
 import pytest
 from bleak.exc import BleakError
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_OPTION, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError
@@ -34,17 +33,6 @@ ON = 0x10
 NO_SIGNAL = [1, 2]
 UNPLUGGED = [1, 1]
 CONNECTED = [1, 4]
-
-
-@pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry):
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    yield config_entry
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-    await hass.async_block_till_done()
 
 
 async def _after(hass: HomeAssistant, minutes: float) -> None:

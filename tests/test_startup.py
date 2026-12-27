@@ -13,7 +13,6 @@ from collections.abc import Callable, Generator
 from unittest.mock import patch
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF, STATE_ON, STATE_UNAVAILABLE
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
@@ -51,17 +50,6 @@ def short_timeout() -> Generator[None]:
 def no_retry_delay() -> Generator[None]:
     with patch("custom_components.sony_lspx_p1.client.TRANSITION_RETRY_DELAY", 0):
         yield
-
-
-@pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry):
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    yield config_entry
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-    await hass.async_block_till_done()
 
 
 def coordinator_of(entry: MockConfigEntry) -> LSPXCoordinator:

@@ -10,7 +10,6 @@ from unittest.mock import patch
 import pytest
 from bleak.exc import BleakError
 from bleak_retry_connector import BleakOutOfConnectionSlotsError
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
@@ -81,19 +80,6 @@ def test_classify(seen: Observation, status: LinkStatus) -> None:
 
 
 # --- in Home Assistant ---
-
-
-@pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry, mock_bluetooth, mock_ble_lookup, fake_connection):
-    """Set up after the module's fixtures, which a test's own usefixtures could otherwise come before."""
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    yield config_entry
-    if config_entry.state is ConfigEntryState.LOADED:
-        assert await hass.config_entries.async_unload(config_entry.entry_id)
-        await hass.async_block_till_done()
 
 
 class Heard:

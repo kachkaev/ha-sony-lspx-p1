@@ -7,7 +7,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_ENTITY_ID, STATE_OFF
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
@@ -28,17 +27,6 @@ APP_STATE_HDMI = bytes.fromhex("01801260")
 TOPOLOGY_HOME_POSTER = bytes.fromhex("01801111")
 MODE_READY = bytes.fromhex("01801040")
 UNKNOWN = bytes.fromhex("01802001")
-
-
-@pytest.fixture
-async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry, fake_connection: list[FakeBleakClient]):
-    config_entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
-    assert config_entry.state is ConfigEntryState.LOADED
-    yield config_entry
-    assert await hass.config_entries.async_unload(config_entry.entry_id)
-    await hass.async_block_till_done()
 
 
 @pytest.fixture
