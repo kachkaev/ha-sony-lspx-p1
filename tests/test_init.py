@@ -27,7 +27,7 @@ from custom_components.sony_lspx_p1.const import DOMAIN
 from custom_components.sony_lspx_p1.coordinator import STUCK_POLLS_BEFORE_ISSUE
 from custom_components.sony_lspx_p1.protocol import BondOp, ErrorCode, Op
 
-from .conftest import ADDRESS, make_service_info
+from .conftest import ADDRESS, make_service_info, until
 from .fake_projector import FakeBleakClient, FakeProjector
 
 pytestmark = pytest.mark.usefixtures("mock_bluetooth", "mock_ble_lookup", "fake_connection")
@@ -939,11 +939,11 @@ async def test_source_chosen_in_standby_is_dropped_when_switched_off_while_waiti
     await _choose_window_in_standby(hass)
     async with coordinator._switching:  # a switch in flight, as from the weather poster
         poll = hass.async_create_task(coordinator.async_refresh())
-        await asyncio.sleep(0.2)  # the poll has read everything and waits to switch
+        await until(lambda: len(coordinator._switching._waiters or ()) == 1)  # the poll has read all, waits to switch
         turn_off = hass.async_create_task(
             hass.services.async_call("media_player", "turn_off", {ATTR_ENTITY_ID: MP}, blocking=True)
         )
-        await asyncio.sleep(0.05)
+        await until(lambda: len(coordinator._switching._waiters or ()) == 2)
     await poll
     await turn_off
     assert (projector.power, projector.poster) == (0, 10)

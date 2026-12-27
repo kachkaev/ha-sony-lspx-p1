@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Callable, Generator
 from unittest.mock import PropertyMock, patch
 
 import pytest
@@ -70,6 +71,13 @@ def no_bluez_bonds() -> Generator[None]:
 @pytest.fixture
 def ble_device() -> BLEDevice:
     return make_ble_device(ADDRESS, NAME)
+
+
+async def until(condition: Callable[[], bool]) -> None:
+    """Let the event loop run until ``condition`` holds (real time, so slow runners only take longer)."""
+    async with asyncio.timeout(5):
+        while not condition():  # noqa: ASYNC110 - the fake projector offers nothing to wait on
+            await asyncio.sleep(0.005)
 
 
 def make_service_info(

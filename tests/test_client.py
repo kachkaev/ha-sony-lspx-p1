@@ -39,6 +39,7 @@ from custom_components.sony_lspx_p1.protocol import (
     ProtocolError,
 )
 
+from .conftest import until
 from .fake_projector import FakeBleakClient, FakeProjector, _FakeServices
 
 SOURCE_WRITES = (Op.STOP_APP, Op.SET_POSTER, Op.SET_NET_TOPOLOGY)
@@ -585,7 +586,7 @@ async def test_switching_waits_for_a_slow_projector(
 async def test_close_ends_a_switch_waiting_for_its_reply(client: LSPXClient, projector: FakeProjector) -> None:
     projector.reply_delays = {Op.SET_NET_TOPOLOGY: 0.5}
     switch = asyncio.create_task(client.show_hdmi())
-    await asyncio.sleep(0.05)  # waiting for the reply
+    await until(lambda: Op.SET_NET_TOPOLOGY in [op for op, _ in projector.log])  # waiting for the reply
     assert client._lock.locked()
     async with asyncio.timeout(0.2):  # not the whole wait for the reply
         await client.close()
