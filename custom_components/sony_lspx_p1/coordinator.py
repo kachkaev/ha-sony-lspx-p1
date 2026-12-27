@@ -21,11 +21,10 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from . import tunnel
-from .client import (
-    POLL_LINGER,
-    REDRAW_POSTER,
+from .client import POLL_LINGER, REDRAW_POSTER, LSPXClient, main_board_starting
+from .const import DOMAIN, POWER_SETTLE_REFRESH_DELAYS, UPDATE_INTERVAL
+from .errors import (
     ControllerNotFoundError,
-    LSPXClient,
     LSPXError,
     NotPairedError,
     OwnControllerError,
@@ -34,9 +33,7 @@ from .client import (
     RedrawIncompleteError,
     RedrawStoppedError,
     describe_error,
-    main_board_starting,
 )
-from .const import DOMAIN, POWER_SETTLE_REFRESH_DELAYS, UPDATE_INTERVAL
 from .link_health import LinkHealth
 from .link_status import LinkStatus
 from .protocol import (

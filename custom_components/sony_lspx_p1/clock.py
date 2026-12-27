@@ -29,9 +29,9 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 
 from . import tunnel, web_api
-from .client import describe_error
 from .const import DOMAIN
 from .coordinator import COMMUNICATION_ERRORS, LSPXCoordinator
+from .errors import describe_error
 from .protocol import CLOCK_POSTERS, AppState, ProjectorState
 
 _LOGGER = logging.getLogger(__name__)

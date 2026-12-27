@@ -19,8 +19,9 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.util import dt as dt_util
 
 from .bluez_agent import bluez_bonds
-from .client import LINK_DROPS_BEFORE_REMOVAL, LSPXClient, describe_error
+from .client import LINK_DROPS_BEFORE_REMOVAL, LSPXClient
 from .const import DOMAIN
+from .errors import describe_error
 from .link_status import LOW_BATTERY, LinkStatus, Observation, classify
 from .protocol import Battery, ChargeState
 
@@ -146,20 +147,19 @@ class LinkHealth:
         # in Sony's app), and pairing again removes it (client.STALE_BLUEZ_BOND_ATTEMPT). Which adapter or proxy
         # the tries went through is not checked: the text matched is BlueZ's (ESPHome proxies word theirs
         # differently), so they went through this host's adapter.
-        # Read before awaiting: a command may connect meanwhile and reset them.
-        client = self._client
-        failed, out_of_slots, drops = client.connect_failed, client.connect_out_of_slots, client.connect_drops
+        # Taken before awaiting: a command may connect meanwhile, which starts another.
+        connect = self._client.last_connect
         stale_bond = (
-            failed
-            and drops >= LINK_DROPS_BEFORE_REMOVAL
-            and drops == client.connect_tries_failed
-            and bool(await bluez_bonds(client.address))
+            connect.failed
+            and connect.drops >= LINK_DROPS_BEFORE_REMOVAL
+            and connect.drops == connect.tries_failed
+            and bool(await bluez_bonds(self._client.address))
         )
         self._stale_bond_polls = self._stale_bond_polls + 1 if stale_bond else 0
         # Needs pairing only once it is asked for: before, a good bond at the edge of range may be dropping.
         seen = self._observe(
-            connect_failed=failed,
-            out_of_slots=out_of_slots,
+            connect_failed=connect.failed,
+            out_of_slots=connect.out_of_slots,
             stale_bond=self._stale_bond_polls >= STALE_BOND_POLLS_BEFORE_REAUTH,
         )
         self._set_status(classify(seen), err)
