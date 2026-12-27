@@ -497,7 +497,7 @@ async def test_a_connect_cut_short_counts_as_failed(client: LSPXClient, monkeypa
     monkeypatch.setattr("custom_components.sony_lspx_p1.client.establish_connection", establish_connection)
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(client.command(Op.GET_POWER), 0.01)
-    assert client.connect_failed
+    assert client.last_connect.failed
 
 
 async def test_notifications_are_retried_while_bluez_catches_up(

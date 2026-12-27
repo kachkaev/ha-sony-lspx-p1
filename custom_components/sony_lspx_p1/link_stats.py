@@ -16,6 +16,16 @@ def now_iso() -> str:
 
 
 @dataclass
+class ConnectOutcome:
+    """How one connection went, made or tried: a new one for each, so a reference kept stays that connection's."""
+
+    failed: bool = False  # no link came of it (not: a link that failed afterwards, as in service discovery)
+    out_of_slots: bool = False  # for want of a free connection slot on any adapter or proxy that hears the projector
+    tries_failed: int = 0
+    drops: int = 0  # tries whose link dropped as it was made (included in tries_failed)
+
+
+@dataclass
 class LinkStats:
     """What the link did since setup, for diagnostics: counted as it happens, never asked of the projector.
 
