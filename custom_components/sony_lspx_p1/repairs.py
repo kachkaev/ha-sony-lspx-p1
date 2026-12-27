@@ -17,9 +17,9 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 
-from .client import ProjectorBusyError, describe_error
 from .const import DOMAIN
 from .coordinator import LSPXConfigEntry, LSPXCoordinator
+from .errors import ProjectorBusyError, describe_error
 
 if TYPE_CHECKING:
     from homeassistant.components.repairs import RepairsFlowResult

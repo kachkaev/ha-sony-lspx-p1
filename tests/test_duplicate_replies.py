@@ -21,7 +21,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.sony_lspx_p1 import client as client_module
 from custom_components.sony_lspx_p1.client import LSPXClient, LSPXError
 from custom_components.sony_lspx_p1.protocol import (
-    BOND_ACTIVATE_OPERATION,
     CHAR_BOND_CONTROL,
     CHAR_COMMAND,
     CHAR_SECURITY_PROBE,
@@ -239,7 +238,7 @@ async def test_controllers_managed_with_repeated_frames(client: LSPXClient, repe
 
 @pytest.mark.parametrize(
     "resent",
-    [bytes([1, BondOp.GET_PIN_CODE_FLAG, 0]), bytes([1, BOND_ACTIVATE_OPERATION])],
+    [bytes([1, BondOp.GET_PIN_CODE_FLAG, 0]), bytes([1, BondOp.ACTIVATE_BONDING_MODE])],
     ids=["another_operation", "an_earlier_bonding_window"],
 )
 async def test_pairing_does_not_take_a_resent_frame_for_the_bonding_window(

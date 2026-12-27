@@ -19,9 +19,9 @@ from homeassistant.core import CALLBACK_TYPE, Event, EventStateChangedData, Home
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
-from .client import describe_error
 from .const import DOMAIN
 from .coordinator import LSPXCoordinator
+from .errors import describe_error
 from .protocol import AppState, Poster
 
 _LOGGER = logging.getLogger(__name__)
