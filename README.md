@@ -257,6 +257,8 @@ While the projector cannot be reached (fully switched off or out of range), its 
 
 ## Development
 
+[docs/architecture.md](docs/architecture.md) explains how the parts of the integration fit together and where to start with a change.
+
 ```bash
 uv venv --python 3.14 .venv
 uv pip install --python .venv -r requirements_test.txt
