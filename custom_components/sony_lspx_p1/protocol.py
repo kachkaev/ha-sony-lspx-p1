@@ -31,8 +31,7 @@ SONY_MANUFACTURER_DATA_PREFIX = bytes.fromhex("ee005ab8446b2a0fe1c55a6d871f")
 # 16-bit service UUID 0x00EE in the advertisement.
 SERVICE_UUID_ADVERTISED = "000000ee-0000-1000-8000-00805f9b34fb"
 
-# Bonding: ActivateBondingMode (operation 0x10) followed by this key, as the official app does.
-BOND_ACTIVATE_OPERATION = 0x10
+# Bonding: ActivateBondingMode (BondOp) followed by this key, as the official app does.
 BOND_ACTIVATE_KEY = b"T0hrku"
 BOND_RESULT_SUCCESS = 1
 
@@ -385,7 +384,7 @@ def decode_notification(frame: bytes) -> Notification | None:
 
 def encode_bond_activation() -> bytes:
     """Payload for ManageBondingControlPoint that opens the bonding window."""
-    return bytes([BOND_ACTIVATE_OPERATION]) + BOND_ACTIVATE_KEY
+    return encode_bond_op(BondOp.ACTIVATE_BONDING_MODE, BOND_ACTIVATE_KEY)
 
 
 def encode_bond_op(op: int, payload: bytes = b"") -> bytes:

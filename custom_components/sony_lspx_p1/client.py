@@ -41,7 +41,6 @@ from .errors import (
 from .link_stats import ConnectOutcome, LinkStats, now_iso
 from .protocol import (
     AUTO_STANDBY_INACTIVITY,
-    BOND_ACTIVATE_OPERATION,
     BOND_RESULT_SUCCESS,
     CHAR_BOND_CONTROL,
     CHAR_BONDED_LIST,
@@ -412,16 +411,13 @@ class LSPXClient:
                 if missing := self._missing_characteristics(client):
                     raise BleakError(f"projector did not expose characteristics {', '.join(missing)}")
             self._drain_replies()  # frames of the link before are no use on this one
-            await self._start_command_notifications(client)
+            await self._start_notify(client, CHAR_COMMAND, self._on_notify)
             # The projector may send the last frame of the link before again now.
             self._copy_until = asyncio.get_running_loop().time() + DUPLICATE_WINDOW
         except (BleakError, TimeoutError):
             await self._drop()
             raise
         return client
-
-    async def _start_command_notifications(self, client: BleakClient) -> None:
-        await self._start_notify(client, CHAR_COMMAND, self._on_notify)
 
     async def _start_notify(
         self, client: BleakClient, char: str, callback: Callable[[BleakGATTCharacteristic, bytearray], None]
@@ -793,7 +789,7 @@ class LSPXClient:
                 except TimeoutError as err:
                     raise LSPXError("projector did not confirm bonding mode") from err
                 # An answer to another operation (one sent again on subscribing, say) does not confirm this one.
-                if len(reply) < 2 or reply[1] == BOND_ACTIVATE_OPERATION:
+                if len(reply) < 2 or reply[1] == BondOp.ACTIVATE_BONDING_MODE:
                     break
                 _LOGGER.debug(
                     "%s: ignoring bonding frame %s while opening the bonding window", self.address, reply.hex()
