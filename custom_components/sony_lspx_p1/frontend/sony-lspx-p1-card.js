@@ -112,6 +112,15 @@ const PICTURE_SLIDERS = [
   ["white_balance_blue", "mdi:alpha-b-circle-outline"],
 ];
 
+// How far one press of a slider's step buttons goes, for every slider that has them (the picture sliders do not).
+const STEPS = { volume: 5, brightness: 5, focus: 5, keystone: 1 };
+
+// Sliders with an Auto checkbox, which dims them and shares their lane (see LANES).
+const AUTO = { brightness: "auto_brightness", focus: "auto_focus" };
+
+// Each layout's height in the dashboard's grid.
+const ROWS = { compact: 3, standard: 7, full: 12 };
+
 // Optimistic updates, as in Home Assistant's own controls: a control shows the chosen value straight
 // away and keeps it while the projector catches up. It goes back to the projector's value if the
 // call fails, or if the call has finished and no matching value arrives within HOLD_MS (Home
@@ -129,17 +138,10 @@ const PULSE_AFTER_MS = 1000;
 // the earlier one's call (see _overtakes), nor does switching off (see _powerMayGo). Settings not listed here have
 // a lane of their own.
 const LANES = {
-  auto_brightness: "brightness",
-  auto_focus: "focus",
+  ...Object.fromEntries(Object.entries(AUTO).map(([slider, auto]) => [auto, slider])),
   auto_rotation: "rotation",
   picture_mode: "picture",
-  picture_saturation: "picture",
-  picture_brightness: "picture",
-  picture_contrast: "picture",
-  picture_sharpness: "picture",
-  white_balance_red: "picture",
-  white_balance_green: "picture",
-  white_balance_blue: "picture",
+  ...Object.fromEntries(PICTURE_SLIDERS.map(([key]) => [key, "picture"])),
 };
 
 // Side margin of the card. The source chips scroll from edge to edge; their fades live in this margin.
@@ -327,20 +329,24 @@ class SonyLspxP1Card extends HTMLElement {
   }
 
   getCardSize() {
-    return { compact: 3, standard: 7, full: 12 }[this._config?.layout] ?? 7;
+    return ROWS[this._config?.layout] ?? ROWS.standard;
   }
 
   getGridOptions() {
-    const rows = { compact: 3, standard: 7, full: 12 }[this._config?.layout] ?? 7;
+    const rows = this.getCardSize();
     return { columns: 12, min_columns: 6, rows, min_rows: rows };
   }
 
   // --- entity lookup -------------------------------------------------------
 
-  _t(word) {
+  /** The card's words in the dashboard's language; nothing if it has none for it. */
+  _words() {
     const lang = this._hass?.locale?.language || this._hass?.language || "en";
-    const table = WORDS[lang] || WORDS[lang.split("-")[0]] || WORDS.en;
-    return table[word] || WORDS.en[word];
+    return WORDS[lang] || WORDS[lang.split("-")[0]];
+  }
+
+  _t(word) {
+    return this._words()?.[word] || WORDS.en[word];
   }
 
   /**
@@ -348,8 +354,7 @@ class SonyLspxP1Card extends HTMLElement {
    * sources, so the card does it for its own chips; the value sent stays the English name.
    */
   _sourceLabel(source) {
-    const lang = this._hass?.locale?.language || this._hass?.language || "en";
-    const posters = (WORDS[lang] || WORDS[lang.split("-")[0]])?.posters;
+    const posters = this._words()?.posters;
     if (!posters) return source;
     const clock = /^Clock (\d+)$/.exec(source);
     if (clock) return posters.clock.replace("{n}", clock[1]);
@@ -602,8 +607,8 @@ class SonyLspxP1Card extends HTMLElement {
     const message = (await this._translatedError(err)) || err?.message || err?.error?.message || String(err);
     // From the dialog's card only while the dialog is open: closed, its events reach nothing.
     const target = this.isConnected ? this : this._owner || this;
-    target.dispatchEvent(new CustomEvent("hass-notification", { detail: { message, duration: 10000 }, bubbles: true, composed: true }));
-    target.dispatchEvent(new CustomEvent("haptic", { detail: "failure", bubbles: true, composed: true }));
+    fire(target, "hass-notification", { message, duration: 10000 });
+    fire(target, "haptic", "failure");
   }
 
   /** The error in the user's language, as Home Assistant's own toast shows it; nothing if it has no translation. */
@@ -660,29 +665,11 @@ class SonyLspxP1Card extends HTMLElement {
       return;
     }
     const embedded = !!this._config._embedded;
-    // In the dialog the name opens Home Assistant's own entity dialog (the card there is "full").
-    const info = `
-          <div class="info" data-action="details" role="button" tabindex="0">
-            ${embedded ? "" : `<ha-icon class="icon" data-ref="icon" icon="mdi:projector"></ha-icon>`}
-            <div class="titles"><div class="name" data-ref="name"></div><span class="state" data-ref="state"></span></div>
-          </div>`;
-    const batteryChip = `<span class="battery-chip" data-ref="battery" role="button" tabindex="0"></span>`;
-    const power = `<button class="power" data-action="power"><ha-icon icon="mdi:power"></ha-icon></button>`;
     const sources = this._state("projector")?.attributes.source_list || [];
     const chips = `<div class="chips" data-ref="source-chips" role="listbox" aria-label="${this._t("source")}">${sources
       .map((x) => `<button data-source="${x}" role="option">${this._sourceLabel(x)}</button>`)
       .join("")}</div>`;
-    if (embedded) {
-      const localize = (key, fallback) => this._hass.localize?.(key) || fallback;
-      const barButton = (action, icon, key, fallback) =>
-        `<button data-dialog="${action}" title="${localize(key, fallback)}" aria-label="${localize(key, fallback)}"><ha-icon icon="${icon}"></ha-icon></button>`;
-      parts.push(`<div class="header bar">
-        ${barButton("close", "mdi:close", "ui.common.close", "Close")}
-        ${info}${batteryChip}${power}
-        ${barButton("history", "mdi:chart-box-outline", "ui.dialogs.more_info_control.history", "History")}
-        ${barButton("settings", "mdi:cog-outline", "ui.dialogs.more_info_control.settings", "Settings")}
-      </div>`);
-    } else parts.push(`<div class="header">${info}${batteryChip}${power}</div>`);
+    parts.push(this._headerHtml(embedded));
     if (layout === "compact") {
       if (sources.length) parts.push(`<div class="compact-sources">${chips}</div>`);
       parts.push(`
@@ -697,8 +684,8 @@ class SonyLspxP1Card extends HTMLElement {
       parts.push(
         this._sliderSection("volume", this._t("volume"), "mdi:minus-circle-outline", "mdi:plus-circle-outline", "xloud", null, "xLOUD"),
       );
-      parts.push(this._sliderSection("brightness", null, "mdi:minus-circle-outline", "mdi:plus-circle-outline", "auto_brightness"));
-      parts.push(this._sliderSection("focus", null, "mdi:chevron-left", "mdi:chevron-right", "auto_focus"));
+      parts.push(this._sliderSection("brightness", null, "mdi:minus-circle-outline", "mdi:plus-circle-outline", AUTO.brightness));
+      parts.push(this._sliderSection("focus", null, "mdi:chevron-left", "mdi:chevron-right", AUTO.focus));
       parts.push(this._sliderSection("keystone", null, "mdi:chevron-left", "mdi:chevron-right", null, "keystone_reset"));
       if (this._ids.rotation) {
         parts.push(`
@@ -742,6 +729,28 @@ class SonyLspxP1Card extends HTMLElement {
     this._bind();
   }
 
+  /** The card's first line; in the dialog (`embedded`) it is the dialog's bar. */
+  _headerHtml(embedded) {
+    // In the dialog the name opens Home Assistant's own entity dialog (the card there is "full").
+    const info = `
+          <div class="info" data-action="details" role="button" tabindex="0">
+            ${embedded ? "" : `<ha-icon class="icon" data-ref="icon" icon="mdi:projector"></ha-icon>`}
+            <div class="titles"><div class="name" data-ref="name"></div><span class="state" data-ref="state"></span></div>
+          </div>`;
+    const batteryChip = `<span class="battery-chip" data-ref="battery" role="button" tabindex="0"></span>`;
+    const power = `<button class="power" data-action="power"><ha-icon icon="mdi:power"></ha-icon></button>`;
+    if (!embedded) return `<div class="header">${info}${batteryChip}${power}</div>`;
+    const localize = (key, fallback) => this._hass.localize?.(key) || fallback;
+    const barButton = (action, icon, key, fallback) =>
+      `<button data-dialog="${action}" title="${localize(key, fallback)}" aria-label="${localize(key, fallback)}"><ha-icon icon="${icon}"></ha-icon></button>`;
+    return `<div class="header bar">
+      ${barButton("close", "mdi:close", "ui.common.close", "Close")}
+      ${info}${batteryChip}${power}
+      ${barButton("history", "mdi:chart-box-outline", "ui.dialogs.more_info_control.history", "History")}
+      ${barButton("settings", "mdi:cog-outline", "ui.dialogs.more_info_control.settings", "Settings")}
+    </div>`;
+  }
+
   _autoBox(key, label = this._t("auto")) {
     if (!this._ids[key]) return "";
     return `<label class="auto">${label}<input type="checkbox" data-toggle="${key}"></label>`;
@@ -769,15 +778,7 @@ class SonyLspxP1Card extends HTMLElement {
 
   _bind() {
     const root = this.shadowRoot;
-    root.querySelectorAll("[data-action=details]").forEach((el) => {
-      el.addEventListener("click", () => this._openDetails());
-      el.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          this._openDetails();
-        }
-      });
-    });
+    root.querySelectorAll("[data-action=details]").forEach((el) => onActivate(el, () => this._openDetails()));
     // The dialog's bar (see _openDetails): closing is up to the dialog; the other views are Home Assistant's.
     root.querySelectorAll("[data-dialog]").forEach((b) =>
       b.addEventListener("click", () => {
@@ -785,52 +786,10 @@ class SonyLspxP1Card extends HTMLElement {
         else this._moreInfo(b.dataset.dialog);
       }),
     );
-    const battery = root.querySelector("[data-ref=battery]");
-    const openBattery = () => {
-      if (!this._ids.battery) return;
-      this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: this._ids.battery }, bubbles: true, composed: true }));
-    };
-    battery?.addEventListener("click", openBattery);
-    battery?.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        openBattery();
-      }
+    onActivate(root.querySelector("[data-ref=battery]"), () => {
+      if (this._ids.battery) fire(this, "hass-more-info", { entityId: this._ids.battery });
     });
-    const strip = root.querySelector("[data-ref=source-chips]");
-    if (strip) {
-      strip.querySelectorAll("button").forEach((b) =>
-        b.addEventListener("click", () =>
-          this._act(
-            "source",
-            b.dataset.source,
-            (source) => this._call("media_player", "select_source", "projector", { source }),
-            SOURCE_HOLD_MS,
-          ),
-        ),
-      );
-      strip.addEventListener("scroll", () => updateFades(strip), { passive: true });
-      // Once the user scrolls the strip, leave it where they put it until the source changes.
-      for (const type of ["pointerdown", "touchstart", "wheel"]) {
-        strip.addEventListener(type, () => (strip._touched = true), { passive: true });
-      }
-      // A mouse wheel scrolls the strip sideways.
-      strip.addEventListener(
-        "wheel",
-        (e) => {
-          if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || strip.scrollWidth <= strip.clientWidth) return;
-          e.preventDefault();
-          strip.scrollLeft += e.deltaY;
-        },
-        { passive: false },
-      );
-      // The first layout pass may not have the final width yet: centre again until the user scrolls.
-      this._stripObserver = new ResizeObserver(() => {
-        if (!strip._touched) centerSelected(strip, false);
-        updateFades(strip);
-      });
-      this._stripObserver.observe(strip);
-    }
+    this._bindSources();
     root.querySelectorAll("[data-action=power]").forEach((b) =>
       b.addEventListener("click", () => {
         this._act("power", !this._shown("power"), (on) =>
@@ -862,8 +821,7 @@ class SonyLspxP1Card extends HTMLElement {
       b.addEventListener("click", () => {
         const key = b.dataset.step;
         const input = root.querySelector(`input[data-slider="${key}"]`);
-        const step = { volume: 5, brightness: 5, focus: 5, keystone: 1 }[key] || 1;
-        const next = Math.min(Number(input.max), Math.max(Number(input.min), Number(input.value) + step * Number(b.dataset.dir)));
+        const next = Math.min(Number(input.max), Math.max(Number(input.min), Number(input.value) + STEPS[key] * Number(b.dataset.dir)));
         input.value = next;
         setFill(input);
         this._setValue(key, next);
@@ -876,22 +834,51 @@ class SonyLspxP1Card extends HTMLElement {
         ),
       ),
     );
-    root.querySelectorAll("[data-segments=rotation] button").forEach((b) =>
+    root.querySelectorAll("[data-segments=rotation] button").forEach((b) => this._bindOption(b, "rotation"));
+  }
+
+  /** The source chips: choosing one, and scrolling the strip. */
+  _bindSources() {
+    const strip = this.shadowRoot.querySelector("[data-ref=source-chips]");
+    if (!strip) return;
+    strip.querySelectorAll("button").forEach((b) =>
       b.addEventListener("click", () =>
-        this._act("rotation", b.dataset.option, (option) =>
-          this._call("select", "select_option", "rotation", { option }),
+        this._act(
+          "source",
+          b.dataset.source,
+          (source) => this._call("media_player", "select_source", "projector", { source }),
+          SOURCE_HOLD_MS,
         ),
       ),
     );
+    strip.addEventListener("scroll", () => updateFades(strip), { passive: true });
+    // Once the user scrolls the strip, leave it where they put it until the source changes.
+    for (const type of ["pointerdown", "touchstart", "wheel"]) {
+      strip.addEventListener(type, () => (strip._touched = true), { passive: true });
+    }
+    // A mouse wheel scrolls the strip sideways.
+    strip.addEventListener(
+      "wheel",
+      (e) => {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || strip.scrollWidth <= strip.clientWidth) return;
+        e.preventDefault();
+        strip.scrollLeft += e.deltaY;
+      },
+      { passive: false },
+    );
+    // The first layout pass may not have the final width yet: centre again until the user scrolls.
+    this._stripObserver = new ResizeObserver(() => {
+      if (!strip._touched) centerSelected(strip, false);
+      updateFades(strip);
+    });
+    this._stripObserver.observe(strip);
   }
 
   // --- details dialog ------------------------------------------------------
 
   _moreInfo(view) {
     // Home Assistant's own entity dialog; view is "info", "history", "settings" or "related".
-    this.dispatchEvent(
-      new CustomEvent("hass-more-info", { detail: { entityId: this._config.entity, view }, bubbles: true, composed: true }),
-    );
+    fire(this, "hass-more-info", { entityId: this._config.entity, view });
   }
 
   _openDetails() {
@@ -1000,13 +987,28 @@ class SonyLspxP1Card extends HTMLElement {
     // it reports on, shows no source yet, and a source chosen meanwhile is held by the integration and applied
     // once the board is up (the chip stays chosen and pulses until then).
     const starting = sourcesOn && projector.attributes.starting_up === true;
+    const view = { projector, reachable, on, sourcesOn, starting, unreachable: this._unreachableText() };
+    this._refreshHeader(view);
+    this._refreshPower(view);
+    this._refreshSources(view);
+    root.querySelectorAll("[data-label]").forEach((el) => (el.textContent = this._label(el.dataset.label)));
+    this._refreshSliders(view);
+    this._refreshToggles(view);
+    this._refreshRotation(view);
+    this._refreshPictureMode(view);
+  }
 
+  // Each _refresh…(view) method below draws one part of the card from `view`, the projector's situation as _refresh
+  // works it out. A part that the layout leaves out is skipped.
+
+  /** The state word, the name and the battery. */
+  _refreshHeader({ projector, reachable, starting, unreachable }) {
+    const root = this.shadowRoot;
     // A word under the name always tells the state: On, Starting up, Standby or Unavailable. Like the controls,
     // it follows the power state the user chose. Any other state (unknown while Home Assistant starts) is Home
     // Assistant's own word for it. Unavailable gives way to why, when the Connection sensor knows (translated by
     // Home Assistant, as "Probably in use elsewhere"); the full text is the tooltip, as a narrow card cuts it.
     const stateEl = root.querySelector("[data-ref=state]");
-    const unreachable = this._unreachableText();
     if (stateEl) {
       const chosenOff = "power" in this._pending || projector.state === "off";
       stateEl.textContent = !reachable
@@ -1033,29 +1035,11 @@ class SonyLspxP1Card extends HTMLElement {
         chip.innerHTML = `<ha-icon icon="${icon}"></ha-icon><span class="level"><span>${known ? `${level}%` : "–"}</span></span>`;
       } else chip.innerHTML = "";
     }
-    // At volume 0 the "quieter" button shows a muted speaker.
-    const volumeDown = root.querySelector("[data-ref=volume-down]");
-    if (volumeDown) volumeDown.icon = on && this._shown("volume") === 0 ? "mdi:volume-mute" : "mdi:volume-medium";
-    const strip = root.querySelector("[data-ref=source-chips]");
-    if (strip) {
-      const current = this._shown("source");
-      strip.querySelectorAll("button").forEach((b) => {
-        b.classList.toggle("selected", b.dataset.source === current);
-        b.classList.toggle("pending", b.dataset.source === current && this._isPulsing("source"));
-        b.setAttribute("aria-selected", String(b.dataset.source === current));
-        b.disabled = !sourcesOn;
-      });
-      // Bring the selected source into view when it changes (not while the user scrolls around).
-      if (strip.dataset.shown !== String(current)) {
-        const first = strip.dataset.shown === undefined;
-        strip.dataset.shown = String(current);
-        strip._touched = false;
-        requestAnimationFrame(() => {
-          centerSelected(strip, !first);
-          updateFades(strip);
-        });
-      }
-    }
+  }
+
+  /** The power button, and the projector icon, coloured while on. */
+  _refreshPower({ reachable, on, starting, unreachable }) {
+    const root = this.shadowRoot;
     const powerShown = this._shown("power");
     root.querySelector("[data-ref=icon]")?.classList.toggle("on", powerShown);
     root.querySelectorAll("[data-action=power]").forEach((b) => {
@@ -1070,10 +1054,33 @@ class SonyLspxP1Card extends HTMLElement {
             ? this._t("on")
             : this._t("off");
     });
+  }
 
-    root.querySelectorAll("[data-label]").forEach((el) => (el.textContent = this._label(el.dataset.label)));
+  _refreshSources({ sourcesOn }) {
+    const strip = this.shadowRoot.querySelector("[data-ref=source-chips]");
+    if (!strip) return;
+    const current = this._shown("source");
+    strip.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("selected", b.dataset.source === current);
+      b.classList.toggle("pending", b.dataset.source === current && this._isPulsing("source"));
+      b.setAttribute("aria-selected", String(b.dataset.source === current));
+      b.disabled = !sourcesOn;
+    });
+    // Bring the selected source into view when it changes (not while the user scrolls around).
+    if (strip.dataset.shown !== String(current)) {
+      const first = strip.dataset.shown === undefined;
+      strip.dataset.shown = String(current);
+      strip._touched = false;
+      requestAnimationFrame(() => {
+        centerSelected(strip, !first);
+        updateFades(strip);
+      });
+    }
+  }
 
-    // Sliders
+  /** The sliders with their values and step buttons, and the keystone's reset. */
+  _refreshSliders({ on }) {
+    const root = this.shadowRoot;
     root.querySelectorAll("input[data-slider]").forEach((input) => {
       const key = input.dataset.slider;
       let value, min, max, enabled;
@@ -1102,22 +1109,32 @@ class SonyLspxP1Card extends HTMLElement {
       if (v) v.textContent = enabled && value != null && !Number.isNaN(value) ? value : "–";
       root.querySelectorAll(`button[data-step="${key}"]`).forEach((b) => (b.disabled = !enabled));
     });
+    // At volume 0 the "quieter" button shows a muted speaker.
+    const volumeDown = root.querySelector("[data-ref=volume-down]");
+    if (volumeDown) volumeDown.icon = on && this._shown("volume") === 0 ? "mdi:volume-mute" : "mdi:volume-medium";
+    const keystoneReset = root.querySelector("[data-action=keystone_reset]");
+    // Nothing to reset while the keystone is already 0.
+    if (keystoneReset) keystoneReset.disabled = !on || !this._usable("keystone_reset") || this._shown("keystone") === 0;
+  }
 
-    // Auto checkboxes and toggles; the manual slider is dimmed while Auto is on
+  /** Auto checkboxes and toggles; the manual slider is dimmed while Auto is on. */
+  _refreshToggles({ on }) {
+    const root = this.shadowRoot;
     root.querySelectorAll("input[data-toggle]").forEach((box) => {
       const key = box.dataset.toggle;
       box.checked = this._shown(key) === true;
       box.closest("label")?.classList.toggle("pending", this._isPulsing(key));
       box.disabled = !on || !this._available(key);
     });
-    for (const [slider, auto] of [["brightness", "auto_brightness"], ["focus", "auto_focus"]]) {
+    for (const [slider, auto] of Object.entries(AUTO)) {
       const input = root.querySelector(`input[data-slider="${slider}"]`);
       input?.classList.toggle("dim", this._shown(auto) === true);
     }
+  }
 
-    // Rotation
+  _refreshRotation({ on }) {
     const rotation = this._state("rotation");
-    root.querySelectorAll("[data-segments=rotation] button").forEach((b) => {
+    this.shadowRoot.querySelectorAll("[data-segments=rotation] button").forEach((b) => {
       if (rotation) {
         const label = this._optionLabel(rotation, b.dataset.option);
         if (b.title !== label) {
@@ -1125,49 +1142,48 @@ class SonyLspxP1Card extends HTMLElement {
           b.setAttribute("aria-label", label);
         }
       }
-      const selected = this._shown("rotation") === b.dataset.option;
-      b.classList.toggle("selected", selected);
-      b.setAttribute("aria-pressed", String(selected));
-      b.classList.toggle("pending", selected && this._isPulsing("rotation"));
-      b.disabled = !on || !this._available("rotation");
+      this._refreshOption(b, "rotation", on);
     });
+  }
 
-    // Picture mode chips (built from the select's options, labelled by the entity's translations)
+  /** Picture mode chips (built from the select's options, labelled by the entity's translations) and its settings. */
+  _refreshPictureMode({ on }) {
+    const root = this.shadowRoot;
     const modeBox = root.querySelector("[data-segments=picture_mode]");
     const mode = this._state("picture_mode");
-    if (modeBox && mode) {
-      const options = mode.attributes.options || [];
-      if (modeBox.dataset.options !== options.join(",")) {
-        modeBox.dataset.options = options.join(",");
-        modeBox.innerHTML = options
-          .map((o) => `<button data-option="${o}">${this._optionLabel(mode, o)}</button>`)
-          .join("");
-        modeBox.querySelectorAll("button").forEach((b) =>
-          b.addEventListener("click", () =>
-            this._act("picture_mode", b.dataset.option, (option) =>
-              this._call("select", "select_option", "picture_mode", { option }),
-            ),
-          ),
-        );
-      }
-      modeBox.querySelectorAll("button").forEach((b) => {
-        const selected = this._shown("picture_mode") === b.dataset.option;
-        b.classList.toggle("selected", selected);
-        b.setAttribute("aria-pressed", String(selected));
-        b.classList.toggle("pending", selected && this._isPulsing("picture_mode"));
-        b.disabled = !on || !this._available("picture_mode");
-      });
-      const custom = String(this._shown("picture_mode")).startsWith("custom");
-      const sliders = root.querySelector("[data-ref=picture-sliders]");
-      if (sliders) sliders.style.display = custom ? "" : "none";
-      const resetSection = root.querySelector("[data-ref=picture-reset-section]");
-      if (resetSection) resetSection.style.display = custom ? "" : "none";
-      const reset = root.querySelector("[data-action=picture_reset]");
-      if (reset) reset.disabled = !on || !this._usable("picture_reset");
+    if (!modeBox || !mode) return;
+    const options = mode.attributes.options || [];
+    if (modeBox.dataset.options !== options.join(",")) {
+      modeBox.dataset.options = options.join(",");
+      modeBox.innerHTML = options
+        .map((o) => `<button data-option="${o}">${this._optionLabel(mode, o)}</button>`)
+        .join("");
+      modeBox.querySelectorAll("button").forEach((b) => this._bindOption(b, "picture_mode"));
     }
-    const keystoneReset = root.querySelector("[data-action=keystone_reset]");
-    // Nothing to reset while the keystone is already 0.
-    if (keystoneReset) keystoneReset.disabled = !on || !this._usable("keystone_reset") || this._shown("keystone") === 0;
+    modeBox.querySelectorAll("button").forEach((b) => this._refreshOption(b, "picture_mode", on));
+    const custom = String(this._shown("picture_mode")).startsWith("custom");
+    const sliders = root.querySelector("[data-ref=picture-sliders]");
+    if (sliders) sliders.style.display = custom ? "" : "none";
+    const resetSection = root.querySelector("[data-ref=picture-reset-section]");
+    if (resetSection) resetSection.style.display = custom ? "" : "none";
+    const reset = root.querySelector("[data-action=picture_reset]");
+    if (reset) reset.disabled = !on || !this._usable("picture_reset");
+  }
+
+  /** Let one button of a select shown as a row of buttons (screen rotation, picture mode) choose its option. */
+  _bindOption(button, key) {
+    button.addEventListener("click", () =>
+      this._act(key, button.dataset.option, (option) => this._call("select", "select_option", key, { option })),
+    );
+  }
+
+  /** Show on such a button whether its option is the chosen one. */
+  _refreshOption(button, key, on) {
+    const selected = this._shown(key) === button.dataset.option;
+    button.classList.toggle("selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+    button.classList.toggle("pending", selected && this._isPulsing(key));
+    button.disabled = !on || !this._available(key);
   }
 
   _optionLabel(stateObj, option) {
@@ -1176,6 +1192,22 @@ class SonyLspxP1Card extends HTMLElement {
     if (translated && translated !== option) return translated;
     return option.replace(/_(\d)$/, " $1").replace(/^./, (c) => c.toUpperCase()).replace("_", " ");
   }
+}
+
+/** Send an event up to Home Assistant's frontend, through the shadow roots around the card. */
+function fire(element, type, detail) {
+  element.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true }));
+}
+
+/** Call `action` when `element`, which acts as a button, is clicked or pressed with Enter or Space. */
+function onActivate(element, action) {
+  element.addEventListener("click", () => action());
+  element.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      action();
+    }
+  });
 }
 
 // A chip cut by the card edge must show past the fade and hide a little, so it reads as cut off.
