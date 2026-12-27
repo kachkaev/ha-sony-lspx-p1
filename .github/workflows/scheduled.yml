@@ -28,6 +28,8 @@ jobs:
     needs: due
     if: needs.due.outputs.due == '1'
     uses: ./.github/workflows/tests.yml
+    with:
+      newest_linters: true # requirements_test.txt pins them for every other run
 
   validate:
     needs: due
