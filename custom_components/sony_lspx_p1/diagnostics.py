@@ -10,8 +10,9 @@ from homeassistant.components import bluetooth
 from homeassistant.components.diagnostics import async_redact_data
 from homeassistant.core import HomeAssistant
 
-from .client import POLL_LINGER, describe_error
+from .client import POLL_LINGER
 from .coordinator import COMMUNICATION_ERRORS, LSPXConfigEntry, LSPXCoordinator
+from .errors import describe_error
 from .protocol import ErrorCode
 from .redaction import scrub
 

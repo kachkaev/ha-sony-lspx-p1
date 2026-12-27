@@ -346,6 +346,15 @@ def check_reply(op: int, frame: bytes) -> bytes:
     return data
 
 
+def describe_op(op: int, ops: type[IntEnum] = Op) -> str:
+    """A command's name and opcode for logs, e.g. ``GET_POWER (0x0801)``."""
+    code = f"0x{op:04x}" if ops is Op else f"0x{op:02x}"
+    try:
+        return f"{ops(op).name} ({code})"
+    except ValueError:
+        return code
+
+
 @dataclass(frozen=True)
 class Notification:
     """A change notification from the projector (see NotifyOp)."""

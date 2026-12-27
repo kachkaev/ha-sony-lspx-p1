@@ -23,12 +23,10 @@ from homeassistant.util import dt as dt_util
 
 from . import tunnel
 from .bluez_agent import bluez_bonds
-from .client import (
-    LINK_DROPS_BEFORE_REMOVAL,
-    POLL_LINGER,
-    REDRAW_POSTER,
+from .client import LINK_DROPS_BEFORE_REMOVAL, POLL_LINGER, REDRAW_POSTER, LSPXClient, main_board_starting
+from .const import DOMAIN, POWER_SETTLE_REFRESH_DELAYS, UPDATE_INTERVAL
+from .errors import (
     ControllerNotFoundError,
-    LSPXClient,
     LSPXError,
     NotPairedError,
     OwnControllerError,
@@ -37,9 +35,7 @@ from .client import (
     RedrawIncompleteError,
     RedrawStoppedError,
     describe_error,
-    main_board_starting,
 )
-from .const import DOMAIN, POWER_SETTLE_REFRESH_DELAYS, UPDATE_INTERVAL
 from .link_status import LOW_BATTERY, LinkStatus, Observation, classify
 from .protocol import (
     POSTER_NAMES,

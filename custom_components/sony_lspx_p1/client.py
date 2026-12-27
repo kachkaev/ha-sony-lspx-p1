@@ -10,13 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
 import inspect
 import logging
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from enum import IntEnum
 from typing import Any
 
 from bleak import BleakClient
@@ -31,6 +27,18 @@ from bleak_retry_connector import (
 
 from . import tunnel
 from .bluez_agent import bluez_bonds, just_works_agent, remove_bluez_bonds
+from .errors import (
+    ControllerNotFoundError,
+    LSPXError,
+    NotPairedError,
+    OwnControllerError,
+    OwnControllerUnknownError,
+    ProjectorBusyError,
+    RedrawIncompleteError,
+    RedrawStoppedError,
+    describe_error,
+)
+from .link_stats import LinkStats, now_iso
 from .protocol import (
     AUTO_STANDBY_INACTIVITY,
     BOND_ACTIVATE_OPERATION,
@@ -73,6 +81,7 @@ from .protocol import (
     decode_rgb,
     decode_u8,
     decode_u16,
+    describe_op,
     encode_bond_activation,
     encode_bond_op,
     encode_command,
@@ -170,43 +179,6 @@ _DISCONNECTED = b""
 type NotificationCallback = Callable[[Notification], None]
 
 
-class LSPXError(Exception):
-    """Base error for the client."""
-
-
-class NotPairedError(LSPXError):
-    """The projector rejected the link: this controller is not (or no longer) bonded."""
-
-
-class ProjectorBusyError(LSPXError):
-    """The projector's main board does not answer (standby, booting or stuck)."""
-
-
-class ControllerNotFoundError(LSPXError):
-    """No entry with this id in the projector's "Smartphones added" list."""
-
-
-class OwnControllerError(LSPXError):
-    """Removing or blocking this entry would cut this client off: it is the controller we connect as."""
-
-
-class OwnControllerUnknownError(LSPXError):
-    """The projector did not tell which entry is this client, so removing or blocking anything is unsafe."""
-
-
-class RedrawStoppedError(LSPXError):
-    """The projector went (or may be going) to standby during a redraw: the poster was not shown again, as that would
-    switch it on. ``in_standby`` when it read standby; otherwise its power read was rejected, as while switching."""
-
-    def __init__(self, message: str, *, in_standby: bool = False) -> None:
-        super().__init__(message)
-        self.in_standby = in_standby
-
-
-class RedrawIncompleteError(LSPXError):
-    """The poster in between could not be chosen; the poster redrawn shows again, but perhaps not drawn anew."""
-
-
 async def bluez_state(client: BleakClient) -> dict[str, object] | None:
     """BlueZ's view of the device (paired, bonded, ...), for debug logs. None on other stacks."""
     try:
@@ -263,119 +235,6 @@ def _drop_before_request(address: str, replies: asyncio.Queue[bytes]) -> None:
     subscribing, maybe for the same operation."""
     while not replies.empty():
         _LOGGER.debug("%s: dropping bonding frame %s from before the request", address, replies.get_nowait().hex())
-
-
-def describe_error(err: BaseException) -> str:
-    """Readable text for an exception whose message may be empty (e.g. TimeoutError)."""
-    text = str(err).strip()
-    return f"{type(err).__name__}: {text}" if text else type(err).__name__
-
-
-def describe_op(op: int, ops: type[IntEnum] = Op) -> str:
-    """A command's name and opcode for logs, e.g. ``GET_POWER (0x0801)``."""
-    code = f"0x{op:04x}" if ops is Op else f"0x{op:02x}"
-    try:
-        return f"{ops(op).name} ({code})"
-    except ValueError:
-        return code
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
-
-
-@dataclass
-class LinkStats:
-    """What the link did since setup, for diagnostics: counted as it happens, never asked of the projector.
-
-    Holds no payloads or replies (they may carry Wi-Fi details or smartphone names). Error texts may hold Bluetooth
-    addresses; diagnostics redact them.
-    """
-
-    connections: int = 0
-    connection_failures: int = 0
-    # Each connection may take several attempts, perhaps through another adapter or proxy each (Home Assistant picks
-    # one per attempt): those that failed, in connections that succeeded or not. An attempt cut short by a timeout
-    # around it (60 s, rare) is not counted here, only in the connection's failure.
-    failed_attempts: int = 0
-    last_connection: dict[str, Any] | None = None
-    last_connection_error: dict[str, Any] | None = None
-    last_failed_attempt: dict[str, Any] | None = None
-    # Links that ended without the client dropping them (the projector, the Bluetooth stack or a proxy).
-    links_lost: int = 0
-    last_link_lost: dict[str, Any] | None = None
-    commands: int = 0
-    command_timeouts: int = 0
-    # NAK replies by error code (e.g. MAIN_BOARD_STARTING), and failed bonding operations by result.
-    commands_rejected: dict[str, int] = field(default_factory=dict)
-    # NAK replies that were expected (the one main-board read of a poll in standby, which answers TIMEOUT once the
-    # main board sleeps), by error code: not in commands_rejected, last_command_error or the slowest replies.
-    expected_rejections: dict[str, int] = field(default_factory=dict)
-    last_command_error: dict[str, Any] | None = None
-    # The slowest answer (a NAK included), apart from the commands that answer only once done (source switch steps,
-    # SetWeather), which have their own.
-    slowest_reply: dict[str, Any] | None = None
-    slowest_switch_reply: dict[str, Any] | None = None
-    # Requests through the Bluetooth tunnel (several steps each, so not counted as commands), and how the last ended.
-    tunnel_requests: int = 0
-    last_tunnel_request: dict[str, Any] | None = None
-
-    def tunnel_request_done(self, label: str, seconds: float, err: Exception | None) -> None:
-        self.tunnel_requests += 1
-        self.last_tunnel_request = {"at": _now(), "request": label, "seconds": round(seconds, 2)}
-        if err is not None:
-            self.last_tunnel_request["error"] = describe_error(err)
-
-    def command_done(
-        self, label: str, seconds: float, err: Exception | None, *, switch: bool = False, expected: bool = False
-    ) -> None:
-        self.commands += 1
-        rejection = _rejection_key(err) if isinstance(err, (CommandRejected, BondCommandFailed)) else None
-        if rejection is not None and expected:
-            self.expected_rejections[rejection] = self.expected_rejections.get(rejection, 0) + 1
-            return
-        if err is None or rejection is not None:  # answered
-            self._note_reply(label, seconds, err, switch=switch)
-        if err is None:
-            return
-        if isinstance(err, TimeoutError):
-            self.command_timeouts += 1
-        elif rejection is not None:
-            self.commands_rejected[rejection] = self.commands_rejected.get(rejection, 0) + 1
-        self.last_command_error = {
-            "at": _now(),
-            "command": label,
-            "seconds": round(seconds, 2),
-            "error": describe_error(err),
-        }
-
-    def _note_reply(self, label: str, seconds: float, err: Exception | None, *, switch: bool) -> None:
-        slowest = self.slowest_switch_reply if switch else self.slowest_reply
-        if slowest is not None and seconds <= slowest["seconds"]:
-            return
-        reply = {"command": label, "seconds": round(seconds, 2), "at": _now()}
-        if err is not None:
-            reply["error"] = describe_error(err)
-        if switch:
-            self.slowest_switch_reply = reply
-        else:
-            self.slowest_reply = reply
-
-    def attempt_failed(self, seconds: float, err: Exception) -> None:
-        self.failed_attempts += 1
-        self.last_failed_attempt = {"at": _now(), "seconds": round(seconds, 1), "error": describe_error(err)}
-
-    def as_dict(self) -> dict[str, Any]:
-        return dataclasses.asdict(self)
-
-
-def _rejection_key(err: CommandRejected | BondCommandFailed) -> str:
-    if isinstance(err, BondCommandFailed):
-        return f"bonding result {err.result}"
-    try:
-        return ErrorCode(err.code).name
-    except ValueError:
-        return f"0x{err.code:02x}"
 
 
 class LSPXClient:
@@ -442,7 +301,7 @@ class LSPXClient:
         seconds = self._link_seconds()
         _LOGGER.debug("%s: link lost after %.1f s%s", self.address, seconds, during)
         self.stats.links_lost += 1
-        self.stats.last_link_lost = {"at": _now(), "after_seconds": round(seconds, 1), "while_in_use": bool(during)}
+        self.stats.last_link_lost = {"at": now_iso(), "after_seconds": round(seconds, 1), "while_in_use": bool(during)}
         self._client = None
         self._secure_attempted = False
         self._replies.put_nowait(_DISCONNECTED)
@@ -505,7 +364,7 @@ class LSPXClient:
             _LOGGER.debug("%s: connecting failed after %.1f s: %s", self.address, seconds, error)
             self.stats.connection_failures += 1
             self.stats.last_connection_error = {
-                "at": _now(),
+                "at": now_iso(),
                 "seconds": round(seconds, 1),
                 "failed_attempts": self._failed_attempts,
                 "error": error,
@@ -515,7 +374,7 @@ class LSPXClient:
         _LOGGER.debug("%s: connected in %.1f s", self.address, seconds)
         self.stats.connections += 1
         self.stats.last_connection = {
-            "at": _now(),
+            "at": now_iso(),
             "seconds": round(seconds, 1),
             "failed_attempts": self._failed_attempts,
         }
