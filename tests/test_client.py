@@ -498,7 +498,7 @@ async def test_a_connect_cut_short_counts_as_failed(client: LSPXClient, monkeypa
     monkeypatch.setattr("custom_components.sony_lspx_p1.client.establish_connection", establish_connection)
     with pytest.raises(TimeoutError):
         await asyncio.wait_for(client.command(Op.GET_POWER), 0.01)
-    assert client.connect_failed
+    assert client.last_connect.failed
 
 
 async def test_notifications_are_retried_while_bluez_catches_up(
@@ -770,6 +770,26 @@ async def test_frames_framed_otherwise_are_ignored_as_before(
         assert await client.command(Op.GET_VOLUME) == b"\x43"
     assert received == []
     assert "dropping frame 801210 that arrived between commands" in caplog.text
+
+
+async def test_each_connection_has_an_outcome_of_its_own(client: LSPXClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The coordinator keeps the outcome of a failed connection while a command may already connect again."""
+
+    async def dropped(*_args: object, **_kwargs: object) -> None:
+        error = BleakError("failed to discover services, device disconnected")
+        client._attempt_failed(1.0, error)
+        raise error
+
+    with monkeypatch.context() as patched:
+        patched.setattr("custom_components.sony_lspx_p1.client.establish_connection", dropped)
+        with pytest.raises(BleakError):
+            await client.command(Op.GET_POWER)
+    first = client.last_connect
+    assert (first.failed, first.tries_failed, first.drops) == (True, 1, 1)
+    await client.command(Op.GET_POWER)
+    latest = client.last_connect
+    assert (latest.failed, latest.tries_failed, latest.drops) == (False, 0, 0)
+    assert (first.failed, first.tries_failed, first.drops) == (True, 1, 1)
 
 
 async def test_late_disconnect_of_a_replaced_link_is_ignored(
