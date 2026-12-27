@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from typing import Any
 
 from bleak import BleakClient
@@ -468,6 +468,23 @@ class LSPXClient:
         except (BleakError, TimeoutError) as err:
             _LOGGER.debug("%s: link still not encrypted: %s", self.address, err)
 
+    @contextlib.asynccontextmanager
+    async def _secured_link(self, linger: float) -> AsyncIterator[BleakClient]:
+        """The connected and secured link, held for the block; an idle disconnect is planned ``linger`` seconds after.
+
+        A block that fails with BleakError or TimeoutError drops it: a link in an unknown state is not used again.
+        """
+        async with self._lock:
+            try:
+                client = await self._connect()
+                await self._secure(client)
+                yield client
+            except (BleakError, TimeoutError):
+                await self._drop()
+                raise
+            finally:
+                self._schedule_idle_disconnect(linger)
+
     def _schedule_idle_disconnect(self, delay: float) -> None:
         """Disconnect ``delay`` seconds from now, unless a later disconnect is already planned."""
         if not self._idle_disconnect or self._closed:
@@ -629,6 +646,34 @@ class LSPXClient:
         self._last_reply = frame
         self._copy_until = asyncio.get_running_loop().time() + DUPLICATE_WINDOW
 
+    async def _exchange_authorised(
+        self,
+        client: BleakClient,
+        op: int,
+        payload: bytes = b"",
+        reply_timeout: float | None = None,
+        expected: Collection[int] = (),
+    ) -> bytes:
+        """_exchange, once more if the projector denies access. Caller holds the lock.
+
+        Raises NotPairedError when it still does, and ProjectorBusyError for its TIMEOUT.
+        """
+        try:
+            try:
+                return await self._exchange(client, op, payload, reply_timeout, expected)
+            except CommandRejected as err:
+                if err.code != ErrorCode.ACCESS_DENIED:
+                    raise
+                # The bond may exist but the link is not encrypted yet: secure once more.
+                await self._secure(client, force=True)
+                return await self._exchange(client, op, payload, reply_timeout, expected)
+        except CommandRejected as err:
+            if err.code == ErrorCode.TIMEOUT:
+                raise ProjectorBusyError(str(err)) from err
+            if err.code == ErrorCode.ACCESS_DENIED:
+                raise NotPairedError("the projector does not accept commands from this controller; pair again") from err
+            raise
+
     async def command(
         self,
         op: int,
@@ -639,29 +684,9 @@ class LSPXClient:
         expected: Collection[int] = (),  # NAK error codes counted apart in the link's diagnostics
     ) -> bytes:
         """Send one command and return the reply data."""
-        async with self._lock:
+        async with self._secured_link(linger) as client:
             try:
-                client = await self._connect()
-                await self._secure(client)
-                try:
-                    return await self._exchange(client, op, payload, reply_timeout, expected)
-                except CommandRejected as err:
-                    if err.code != ErrorCode.ACCESS_DENIED:
-                        raise
-                    # The bond may exist but the link is not encrypted yet: secure once more.
-                    await self._secure(client, force=True)
-                    try:
-                        return await self._exchange(client, op, payload, reply_timeout, expected)
-                    except CommandRejected as err2:
-                        if err2.code == ErrorCode.ACCESS_DENIED:
-                            raise NotPairedError(
-                                "the projector does not accept commands from this controller; pair again"
-                            ) from err2
-                        raise
-            except CommandRejected as err:
-                if err.code == ErrorCode.TIMEOUT:
-                    raise ProjectorBusyError(str(err)) from err
-                raise
+                return await self._exchange_authorised(client, op, payload, reply_timeout, expected)
             except NotPairedError:
                 # Whether the host holds a bond (BlueZ only) tells a bond the projector forgot from a connection
                 # through an adapter that never had one. The link is of no use; the next connection may go through
@@ -670,12 +695,6 @@ class LSPXClient:
                     _LOGGER.debug("%s: rejected; host view: %s", self.address, await bluez_state(client))
                 await self._drop()
                 raise
-            except (BleakError, TimeoutError):
-                # Do not reuse a link in an unknown state.
-                await self._drop()
-                raise
-            finally:
-                self._schedule_idle_disconnect(linger)
 
     # --- pairing ----------------------------------------------------------------
 
@@ -857,29 +876,13 @@ class LSPXClient:
 
     async def bond_command(self, op: int, payload: bytes = b"", *, linger: float = COMMAND_LINGER) -> bytes:
         """Run one bonding-control operation on a secured link and return the reply data."""
-        async with self._lock:
-            try:
-                client = await self._connect()
-                await self._secure(client)
-                return await self._bond_exchange(client, op, payload)
-            except (BleakError, TimeoutError):
-                await self._drop()
-                raise
-            finally:
-                self._schedule_idle_disconnect(linger)
+        async with self._secured_link(linger) as client:
+            return await self._bond_exchange(client, op, payload)
 
     async def read_controllers(self, *, linger: float = COMMAND_LINGER) -> list[Controller]:
         """The projector's "Smartphones added" list."""
-        async with self._lock:
-            try:
-                client = await self._connect()
-                await self._secure(client)
-                return decode_controllers(bytes(await client.read_gatt_char(CHAR_BONDED_LIST)))
-            except (BleakError, TimeoutError):
-                await self._drop()
-                raise
-            finally:
-                self._schedule_idle_disconnect(linger)
+        async with self._secured_link(linger) as client:
+            return decode_controllers(bytes(await client.read_gatt_char(CHAR_BONDED_LIST)))
 
     async def get_restrict_new_controllers(self, *, linger: float = COMMAND_LINGER) -> bool:
         """Whether "Restrict adding smartphones" is on (a new controller then needs a PIN)."""
@@ -1136,22 +1139,8 @@ class LSPXClient:
                 await self._drop()
                 raise
             try:
-                try:
-                    await self._exchange(client, Op.REBOOT, b"")
-                except CommandRejected as err:
-                    if err.code != ErrorCode.ACCESS_DENIED:
-                        raise
-                    await self._secure(client, force=True)
-                    await self._exchange(client, Op.REBOOT, b"")
+                await self._exchange_authorised(client, Op.REBOOT)
                 outcome = "acknowledged"
-            except CommandRejected as err:
-                if err.code == ErrorCode.TIMEOUT:
-                    raise ProjectorBusyError(str(err)) from err
-                if err.code == ErrorCode.ACCESS_DENIED:
-                    raise NotPairedError(
-                        "the projector does not accept commands from this controller; pair again"
-                    ) from err
-                raise
             except TimeoutError:
                 outcome = "no reply"
             except BleakError:
