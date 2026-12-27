@@ -209,7 +209,7 @@ async def test_read_hourly_on_a_poster_and_kept_meanwhile(
     assert len(settings_requests(poster)) == reads + 6
 
 
-@pytest.mark.usefixtures("entity_registry_enabled_by_default")
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "no_retry_delay")
 async def test_unavailable_when_polls_fail(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start
 ) -> None:

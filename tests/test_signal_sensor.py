@@ -95,6 +95,7 @@ async def test_follows_the_advertisements(
     assert hass.states.get(SIGNAL).state == STATE_UNAVAILABLE
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_stays_available_while_polls_fail(
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector, ble_device: BLEDevice
 ) -> None:

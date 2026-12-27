@@ -331,6 +331,7 @@ async def test_rejection_followed_by_a_good_poll_does_not_start_reauth(
     assert _reauth_started(hass)
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_busy_projector_marks_entities_unavailable(
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:
@@ -340,6 +341,7 @@ async def test_busy_projector_marks_entities_unavailable(
     assert hass.states.get(MP).state == STATE_UNAVAILABLE
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_stuck_projector_raises_repair_issue(
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:
@@ -370,6 +372,7 @@ async def test_stuck_projector_raises_repair_issue(
     assert hass.states.get(MP).state == STATE_ON
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_repair_issue_removed_on_unload(
     hass: HomeAssistant, config_entry: MockConfigEntry, projector: FakeProjector
 ) -> None:
@@ -565,6 +568,7 @@ async def test_restart(hass: HomeAssistant, loaded: MockConfigEntry, projector: 
     assert hass.states.get(MP).state == STATE_ON
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_restart_available_while_polls_fail(
     hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector
 ) -> None:

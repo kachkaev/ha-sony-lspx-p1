@@ -136,6 +136,7 @@ async def test_failed_read_keeps_the_status_and_stops_until_the_next_poll(
     assert hass.states.get(HDMI).state == "no_signal"
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_failed_poll_stops_them(hass: HomeAssistant, loaded: MockConfigEntry, projector: FakeProjector) -> None:
     coordinator = loaded.runtime_data
     await coordinator.async_refresh()

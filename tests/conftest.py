@@ -69,6 +69,13 @@ def no_bluez_bonds() -> Generator[None]:
 
 
 @pytest.fixture
+def no_retry_delay() -> Generator[None]:
+    """No waits between a poll's reads of the power: a rejected one is tried three times, 1.5 s apart."""
+    with patch("custom_components.sony_lspx_p1.client.TRANSITION_RETRY_DELAY", 0):
+        yield
+
+
+@pytest.fixture
 def ble_device() -> BLEDevice:
     return make_ble_device(ADDRESS, NAME)
 

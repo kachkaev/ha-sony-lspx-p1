@@ -47,12 +47,6 @@ def short_timeout() -> Generator[None]:
         yield
 
 
-@pytest.fixture
-def no_retry_delay() -> Generator[None]:
-    with patch("custom_components.sony_lspx_p1.client.TRANSITION_RETRY_DELAY", 0):
-        yield
-
-
 def coordinator_of(entry: MockConfigEntry) -> LSPXCoordinator:
     coordinator: LSPXCoordinator = entry.runtime_data
     return coordinator
@@ -358,6 +352,7 @@ async def test_power_read_rejected_when_switched_on_by_its_button(
     assert hass.states.get(MP).state == STATE_ON
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_power_read_rejected_during_a_start_up_with_power_unknown_fails_the_poll(
     hass: HomeAssistant, config_entry: MockConfigEntry, projector: FakeProjector
 ) -> None:

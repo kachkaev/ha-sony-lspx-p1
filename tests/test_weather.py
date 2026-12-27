@@ -361,6 +361,7 @@ async def test_switching_on_onto_the_weather_poster_sends_the_code(
     assert sent(projector) == [1, 11]
 
 
+@pytest.mark.usefixtures("no_retry_delay")
 async def test_nothing_is_sent_while_polls_fail(
     hass: HomeAssistant, on_weather: MockConfigEntry, projector: FakeProjector
 ) -> None:
