@@ -1,8 +1,8 @@
 """The HTTP API through the Bluetooth tunnel (tunnel.py, LSPXClient.web_request) against the fake projector.
 
 The fake answers GET and POST /v1/settings/time as one projector did (firmware 3.1.15, 2026-11-24): the frames in
-test_frames_as_seen_on_a_projector are those of that session. Everything else (errors, re-polls, several reads,
-stale notifications) follows the app and was never seen.
+test_frames_as_seen_on_a_projector are those of that session. Errors, re-polls, several reads and stale
+notifications follow the app; none was recorded on a projector.
 """
 
 from __future__ import annotations

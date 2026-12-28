@@ -312,9 +312,10 @@ SETTINGS_PATHS = (web_api.TIMERS_PATH, web_api.POSTER_RESUME_PATH, web_api.POSTE
 class FakeTunnel:
     """The projector's HTTP API through its Bluetooth tunnel, answering as one did (firmware 3.1.15, 2026-11-24).
 
-    Seen: /v1/settings/time, with GET and POST; every notification echoes the frame's seq. The rest (errors,
-    re-polls, bodies over several reads, DELETE, the settings' paths, answered from ``settings`` with the Wi-Fi API's
-    results in the tunnel's {"code": 0} reply) follows docs/protocol.md, from the app, and was never seen.
+    Seen frame by frame: /v1/settings/time, with GET and POST; every notification echoes the frame's seq. DELETE and
+    the settings' paths worked too, but their frames were not recorded: they are answered from ``settings`` with the
+    Wi-Fi API's results in the tunnel's {"code": 0} reply, as docs/protocol.md has them from the app. Errors, re-polls
+    and bodies over several reads follow the app as well, and none was recorded.
     """
 
     def __init__(self) -> None:

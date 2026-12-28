@@ -1,7 +1,7 @@
 """Framing of the Bluetooth tunnel probe (tools/probes/web_tunnel.py), against docs/protocol.md.
 
-The expected bytes come from the write-up, which was reconstructed from the official app; no projector has
-answered a tunnel request yet, so these tests only keep the probe and the write-up in agreement.
+The expected bytes come from the write-up, which was reconstructed from the official app and then seen on one projector
+for the clock ("Seen on a projector" there). These tests keep the probe and the write-up in agreement.
 """
 
 from __future__ import annotations

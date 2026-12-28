@@ -232,7 +232,7 @@ While the projector cannot be reached (fully switched off or out of range), its 
 
 - **Sony's "On when smartphone detected" and "Switch to Networked Standby when your smartphone moves out of range" may not work as expected with Home Assistant** (Settings → Startup/Networked Standby settings). The projector does not tell the phone from other controllers: in one test a computer running the integration's client switched it on by connecting after 7 minutes in standby, and connecting once a minute kept it from going to standby when the phone left ([details](docs/protocol.md#smartphone-detection)). Home Assistant's own polls were not tried; if the projector switches itself on or does not go to standby, switch these two off.
 - Home Assistant sets the clock posters' time over Bluetooth, which was seen to work on one projector only ([Clock](#clock), experimental, [#1](https://github.com/kachkaev/ha-sony-lspx-p1/issues/1)); over Bluetooth it does not set the projector's time zone. The Weather poster follows Home Assistant only with a [weather entity chosen](#weather-poster). Custom posters and slideshows are not supported.
-- The daily timers, the initial mode and the slideshow interval go over Bluetooth to the projector's HTTP interface, which was seen working for the clock only ([Timers and poster settings](#timers-and-poster-settings), experimental; the timers are disabled by default, [#5](https://github.com/kachkaev/ha-sony-lspx-p1/issues/5), [#6](https://github.com/kachkaev/ha-sony-lspx-p1/issues/6)). They are read hourly and only while the projector shows a poster, so a change made in the app shows up to an hour later. The slideshow interval needs projector firmware 2.0.0 or later.
+- The daily timers, the initial mode and the slideshow interval go over Bluetooth to the projector's HTTP interface, which was seen to work on one projector only ([Timers and poster settings](#timers-and-poster-settings), experimental; the timers are disabled by default, [#5](https://github.com/kachkaev/ha-sony-lspx-p1/issues/5), [#6](https://github.com/kachkaev/ha-sony-lspx-p1/issues/6)). They are read hourly and only while the projector shows a poster, so a change made in the app shows up to an hour later. The slideshow interval needs projector firmware 2.0.0 or later.
 - Fully switching the projector off (long press of its power button) cannot be undone remotely; Home Assistant switches between on and standby.
 - Tested with Home Assistant OS on a Raspberry Pi (built-in Bluetooth adapter) and with Home Assistant on macOS. ESPHome Bluetooth proxies (a recent ESPHome version with `active: true`) support the pairing this integration needs, but pairing through a proxy has not been verified yet; reports are welcome.
 - Pairing can take up to a minute. On Linux, the integration briefly registers its own Bluetooth pairing agent while pairing (Home Assistant OS does not run one), approving pairing with the projector only.
@@ -256,6 +256,8 @@ While the projector cannot be reached (fully switched off or out of range), its 
 <!-- ha-marketplace:exclude-start -->
 
 ## Development
+
+[docs/architecture.md](docs/architecture.md) explains how the parts of the integration fit together and where to start with a change.
 
 ```bash
 uv venv --python 3.14 .venv
@@ -281,7 +283,7 @@ tools/check.sh test tests/test_clock.py   # only some tests, without coverage
 
 ### At the projector
 
-Several issues need someone looking at the projector ([#1](https://github.com/kachkaev/ha-sony-lspx-p1/issues/1), [#2](https://github.com/kachkaev/ha-sony-lspx-p1/issues/2), [#9](https://github.com/kachkaev/ha-sony-lspx-p1/issues/9), [#14](https://github.com/kachkaev/ha-sony-lspx-p1/issues/14), [#5](https://github.com/kachkaev/ha-sony-lspx-p1/issues/5), [#6](https://github.com/kachkaev/ha-sony-lspx-p1/issues/6); with a phone and Sony's app also [#4](https://github.com/kachkaev/ha-sony-lspx-p1/issues/4), [#41](https://github.com/kachkaev/ha-sony-lspx-p1/issues/41) and [#42](https://github.com/kachkaev/ha-sony-lspx-p1/issues/42)). `tools/at_projector.py` walks through those checks in one sitting of about 45 minutes, 70 with the optional steps; one sitting has been done, and more, on other projectors and firmware, are welcome:
+Some things can only be checked by someone looking at the projector. Still open are [#6](https://github.com/kachkaev/ha-sony-lspx-p1/issues/6) and, with a phone and Sony's app, [#41](https://github.com/kachkaev/ha-sony-lspx-p1/issues/41) and [#42](https://github.com/kachkaev/ha-sony-lspx-p1/issues/42); what was seen for [#1](https://github.com/kachkaev/ha-sony-lspx-p1/issues/1), [#2](https://github.com/kachkaev/ha-sony-lspx-p1/issues/2), [#4](https://github.com/kachkaev/ha-sony-lspx-p1/issues/4), [#5](https://github.com/kachkaev/ha-sony-lspx-p1/issues/5), [#9](https://github.com/kachkaev/ha-sony-lspx-p1/issues/9) and [#14](https://github.com/kachkaev/ha-sony-lspx-p1/issues/14) comes from one projector. `tools/at_projector.py` walks through those checks in one sitting of about 45 minutes, 70 with the optional steps; sittings with other projectors and firmware are welcome:
 
 1. Once, register the computer with the projector (an entry "Home Assistant (dev)" under **Smartphones added**, next to the others). Use a computer other than the one Home Assistant runs on.
 

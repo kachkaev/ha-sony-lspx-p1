@@ -1,8 +1,9 @@
 # Sends one HTTP request to the projector through its Bluetooth tunnel (service EE001950) and prints every frame.
 #
-# UNTESTED ON A REAL PROJECTOR. Written from docs/protocol.md ("Bluetooth tunnel"), which was reconstructed from the
-# official app only. Every frame sent and received is printed in hex with a timestamp, so that one run either works
-# or shows exactly which step answers differently from the write-up.
+# Written from docs/protocol.md ("Bluetooth tunnel"), which was reconstructed from the official app. Its requests worked
+# for the clock on one projector, sent by tools/at_projector.py ("Seen on a projector" there). Every frame sent and
+# received is printed in hex with a timestamp, so that one run either works or shows exactly which step answers
+# differently from the write-up.
 #
 # Usage (it does nothing without a command):
 #   .venv/bin/python tools/probes/web_tunnel.py get /v1/settings/time

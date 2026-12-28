@@ -2,8 +2,8 @@
 starts in and the slideshow interval (issue #6).
 
 Read and written through the Bluetooth tunnel to the HTTP API (tunnel.py), as the clock is set (clock.py). The app
-sends the poster settings through the tunnel too; the timers it sends only over Wi-Fi. None of these requests was seen
-answering on a projector.
+sends the poster settings through the tunnel too; the timers it sends only over Wi-Fi. All of them
+worked on one projector: see "Timers" and "Poster settings" in docs/protocol.md.
 
 Each GET through the tunnel holds the Bluetooth link, which the smartphone app also wants, so the settings are read
 seldom: right after a poll (the link is still open) that finds the projector on, its main board up and a poster

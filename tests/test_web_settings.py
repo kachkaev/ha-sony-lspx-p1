@@ -583,7 +583,7 @@ async def test_writes_that_keep_failing_are_tried_daily(
     hass: HomeAssistant, poster: FakeProjector, store: FakeSettings, start: Start, frozen: Clock
 ) -> None:
     add_daily(store, "timer_on", time(20, 0), today=date(2026, 6, 27))  # due for renewal
-    store.fail[f"DELETE {TIMERS}/*"] = 500  # never tried on a projector
+    store.fail[f"DELETE {TIMERS}/*"] = 500  # a refusal was never seen on a projector
     entry = await start()
     for _ in range(5 * 24):
         frozen.tick(timedelta(hours=1))
