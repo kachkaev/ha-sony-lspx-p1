@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import struct
 from collections.abc import Iterator
 from datetime import timedelta
@@ -24,7 +25,7 @@ from pytest_homeassistant_custom_component.components.diagnostics import get_dia
 
 from custom_components.sony_lspx_p1.client import POLL_LINGER, REDRAW_POSTER, LSPXClient, RedrawStoppedError
 from custom_components.sony_lspx_p1.const import CONF_WEATHER_ENTITY, DOMAIN
-from custom_components.sony_lspx_p1.coordinator import PUT_BACK_WINDOW
+from custom_components.sony_lspx_p1.coordinator import PUT_BACK_WINDOW, _LeftUp
 from custom_components.sony_lspx_p1.protocol import WEATHER_CODES, ErrorCode, Op
 from custom_components.sony_lspx_p1.weather import POSTER_CODES, RETRY_DELAY
 
@@ -716,6 +717,11 @@ async def test_another_source_chosen_is_not_undone_by_putting_back_the_weather_p
         await set_condition(hass, "rainy")
     assert projector.poster == REDRAW_POSTER
     await select_source(hass, "Clock 1")  # chosen in Home Assistant: nothing to put back any more
+    projector.log.clear()
+    await coordinator.async_refresh()
+    await settle(hass)
+    assert posters(projector) == []
+    assert hass.states.get(MP).attributes["source"] == "Clock 1"
     await select_source(hass, "Night dreams")
     projector.log.clear()
     projector.volume = 22
@@ -780,7 +786,8 @@ async def test_clock_1_is_put_back_only_soon_after_the_redraw_failed(
     with patch.object(client, "set_poster", never_weather):
         await set_condition(hass, "rainy")
     assert projector.poster == REDRAW_POSTER
-    coordinator._left_at -= PUT_BACK_WINDOW + 1
+    left = coordinator._left_up
+    coordinator._left_up = dataclasses.replace(left, at=left.at - PUT_BACK_WINDOW - 1)
     projector.log.clear()
     projector.volume = 22
     clock = coordinator.clock
@@ -867,13 +874,14 @@ async def test_a_poll_from_before_a_failed_redraw_does_not_stop_the_put_back(
 ) -> None:
     coordinator = on_weather.runtime_data
     now = asyncio.get_running_loop().time()
-    coordinator._left_on_redraw_poster, coordinator._left_at = coordinator._source_choice, now
+    assert coordinator._source_choice is None  # none made in Home Assistant yet: still something to put back
+    coordinator._left_up = left = _LeftUp(coordinator._source_choice, now)
     shows_weather = coordinator.data  # what a poll that began before the failure may have read
     assert (shows_weather.app_state, shows_weather.poster) == (0x10, 11)
     coordinator._restore_after_redraw(shows_weather, now - 1)
-    assert coordinator._left_on_redraw_poster is coordinator._source_choice
+    assert coordinator._left_up is left
     coordinator._restore_after_redraw(shows_weather, now + 1)  # one from after it: the poster is not left up
-    assert coordinator._left_on_redraw_poster is not coordinator._source_choice
+    assert coordinator._left_up is None
 
 
 async def test_a_retry_sends_the_condition_as_it_is_then(

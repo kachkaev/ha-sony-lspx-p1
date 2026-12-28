@@ -99,8 +99,6 @@ type SourceCall = tuple[Callable[[], Awaitable[Any]], Apply]
 # Polls kept for diagnostics: ten minutes at the usual interval.
 RECENT_POLLS = 10
 
-# No redraw left the poster in between up (see LSPXCoordinator._left_on_redraw_poster).
-_NOTHING_LEFT = object()
 # How long after a redraw failed, leaving Clock 1 up, a poll beginning then that finds Clock 1 puts the Weather
 # poster back: the poll made at once after the failure and the regular one after it (UPDATE_INTERVAL after the first
 # ends), with 30 s for the refresh debouncer and the first poll's own time. Later, Clock 1 is more likely chosen.
@@ -121,6 +119,16 @@ class _Dropped(Exception):
 
 class _InStandby(_Dropped):
     """The projector went to standby before the source chosen was sent."""
+
+
+@dataclass(frozen=True)
+class _LeftUp:
+    """A redraw of the Weather poster that failed, maybe leaving the poster in between up (REDRAW_POSTER)."""
+
+    # The latest source choice when it failed (None: none made yet). The Weather poster is put back only while no other
+    # is made.
+    source_choice: object | None
+    at: float  # event loop time
 
 
 @dataclass
@@ -215,11 +223,10 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         # The Weather poster is being redrawn (async_set_weather): a poll that read the poster shown in between shows
         # the Weather poster instead, so the source does not flicker.
         self._redrawing = False
-        # A redraw that failed may have left the poster in between up: the source choice it failed under, to put the
-        # Weather poster back while no other source is chosen (_restore_after_redraw).
-        self._left_on_redraw_poster: object | None = _NOTHING_LEFT
+        # A redraw that failed may have left the poster in between up: to put the Weather poster back while no other
+        # source is chosen (_restore_after_redraw). None once there is nothing to put back.
+        self._left_up: _LeftUp | None = None
         self._restoring: asyncio.Task[None] | None = None
-        self._left_at = 0.0  # when (event loop time)
         # The HDMI status reads planned between polls (HDMI_STATUS_READ_DELAYS).
         self._hdmi_read_unsubs: list[Callable[[], None]] = []
         client.set_notification_callback(self._async_on_notification)
@@ -607,6 +614,31 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         if notify:
             self.async_update_listeners()  # the media player's starting_up
 
+    @callback
+    def _startup_after_power(self, on: bool) -> None:
+        """Follow a power change made here: a start-up begins (not known yet to be a cold one), or is over."""
+        self._startup_spent = False
+        if on:
+            self._begin_startup(confirmed=False, notify=False)
+            return
+        if self._startup is not None:
+            self._startup.in_standby = True
+        self._end_startup(notify=False)
+        self._warmup_until = 0.0
+
+    @callback
+    def _startup_after_restart(self) -> None:
+        """Follow a Restart sent from here: the start-up begins, or begins again if under way (none in standby)."""
+        # A start-up that timed out (perhaps why it was restarted) does not keep this one from being waited for.
+        self._startup_spent = False
+        if self.data is not None and self.data.power is False:
+            return
+        startup = self._begin_startup()
+        startup.after_restart = True
+        startup.began = asyncio.get_running_loop().time()
+        startup.deadline = startup.began + STARTUP_TIMEOUT
+        self._warmup_until = startup.began + POWER_ON_WARMUP
+
     def _began_since(self, poll_began: float) -> bool:
         """Whether the start-up under way began after a poll that began then (its reads may be from before it)."""
         startup = self._startup
@@ -712,17 +744,6 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         def apply(state: ProjectorState, _result: Any) -> None:
             state.power = on
 
-        def follow_startup() -> None:
-            # Before the power is applied, so that the media player is written once, with its starting_up.
-            self._startup_spent = False
-            if on:
-                self._begin_startup(confirmed=False, notify=False)
-            else:
-                if self._startup is not None:
-                    self._startup.in_standby = True
-                self._end_startup(notify=False)
-                self._warmup_until = 0.0
-
         if not on and self._pending_source is not None:
             self._pending_source = None  # chosen in standby, waiting for the main board
             self._warn_source_dropped_in_standby()
@@ -731,7 +752,11 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
             unwanted = not on_already and only_if is not None and not only_if()
             if not (on_already or unwanted):
                 with self._own_switch():
-                    await self.async_command(lambda: self.client.set_power(on), apply, before_apply=follow_startup)
+                    # The start-up before the power is applied, so that the media player is written once, with its
+                    # starting_up.
+                    await self.async_command(
+                        lambda: self.client.set_power(on), apply, before_apply=lambda: self._startup_after_power(on)
+                    )
         if not unwanted:
             # Also when on already: switched on another way (seen by a poll), nothing may have scheduled them.
             self._schedule_settle_refreshes()
@@ -824,8 +849,7 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
                     POSTER_NAMES[REDRAW_POSTER],
                 )
             else:
-                self._left_on_redraw_poster = self._source_choice
-                self._left_at = asyncio.get_running_loop().time()
+                self._left_up = _LeftUp(self._source_choice, asyncio.get_running_loop().time())
                 _LOGGER.warning(
                     "%s: redrawing the Weather poster failed; it may show %s instead until it can be put back: %s",
                     self.client.address,
@@ -848,39 +872,38 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         says nothing: neither ends the wait. Returns whether this poll's Clock 1 is the one the redraw left (so it
         is not a clock poster appearing, for the clock sync).
         """
-        if self._left_on_redraw_poster is _NOTHING_LEFT:
+        if (left := self._left_up) is None:
             return False
-        left_up = state.shows_poster(REDRAW_POSTER)
-        if self._left_on_redraw_poster is not self._source_choice:
-            self._left_on_redraw_poster = _NOTHING_LEFT
+        still_up = state.shows_poster(REDRAW_POSTER)
+        if left.source_choice is not self._source_choice:
+            self._left_up = None
             # A poll that read it while the source chosen is still being switched to: not appearing either.
-            return left_up and self._switching.locked()
-        if poll_began > self._left_at + PUT_BACK_WINDOW or (poll_began >= self._left_at and state.power is False):
+            return still_up and self._switching.locked()
+        if poll_began > left.at + PUT_BACK_WINDOW or (poll_began >= left.at and state.power is False):
             # Too late to put back, but every poll since read the same Clock 1: still not a clock poster appearing.
             # Or switched to standby since: as after a standby during the redraw, nothing is put back, and switching
-            # on onto Clock 1 is a clock poster appearing (left_up is False in standby).
-            self._left_on_redraw_poster = _NOTHING_LEFT
-            return left_up
-        if poll_began < self._left_at or not state.power or state.app_state is None or state.poster is None:
-            return left_up
-        if not left_up:
-            self._left_on_redraw_poster = _NOTHING_LEFT
+            # on onto Clock 1 is a clock poster appearing (still_up is False in standby).
+            self._left_up = None
+            return still_up
+        if poll_began < left.at or not state.power or state.app_state is None or state.poster is None:
+            return still_up
+        if not still_up:
+            self._left_up = None
             return False
         if self._restoring is None or self._restoring.done():
             self._restoring = self.config_entry.async_create_background_task(
-                self.hass, self._async_put_back_weather_poster(), f"{DOMAIN} put back the Weather poster"
+                self.hass, self._async_put_back_weather_poster(left), f"{DOMAIN} put back the Weather poster"
             )
         return True
 
-    async def _async_put_back_weather_poster(self) -> None:
-        token = self._left_on_redraw_poster
+    async def _async_put_back_weather_poster(self, left: _LeftUp) -> None:
         put = False
 
         async def put_back() -> None:
             nonlocal put
             # Not if chosen since, nor if it no longer shows the poster in between (switched off again, say):
             # the next poll decides.
-            if self._source_choice is token and await self.client.shows_poster(REDRAW_POSTER):
+            if left.source_choice is self._source_choice and await self.client.shows_poster(REDRAW_POSTER):
                 await self.client.set_poster(Poster.WEATHER)
                 put = True
 
@@ -891,7 +914,7 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
             return  # tried again after the next poll that shows the poster in between
         if put:
             _LOGGER.debug("%s: Weather poster put back after a failed redraw", self.client.address)
-            self._left_on_redraw_poster = _NOTHING_LEFT
+            self._left_up = None
             self._apply(_show_weather_poster, None)
 
     async def async_web_request(
@@ -923,14 +946,7 @@ class LSPXCoordinator(DataUpdateCoordinator[ProjectorState]):
         async with self._switching:
             with self._own_switch():
                 await self.async_command(self.client.reboot)
-        # A start-up that timed out (perhaps why it was restarted) does not keep this one from being waited for.
-        self._startup_spent = False
-        if self.data is None or self.data.power is not False:
-            startup = self._begin_startup()
-            startup.after_restart = True
-            startup.began = asyncio.get_running_loop().time()
-            startup.deadline = startup.began + STARTUP_TIMEOUT
-            self._warmup_until = startup.began + POWER_ON_WARMUP
+        self._startup_after_restart()
         self._schedule_settle_refreshes()
 
     async def async_manage_controller(self, op: BondOp, controller_id: int) -> None:
