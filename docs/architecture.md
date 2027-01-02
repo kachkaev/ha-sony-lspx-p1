@@ -36,7 +36,7 @@ There are three ways to the projector, all over Bluetooth and through the client
 
 Between polls the coordinator sends single reads in two cases: the HDMI status, 20 and 40 seconds after a poll, while HDMI shows and the HDMI status sensor is enabled; and what the projector shows, every 10 seconds while it starts up, until a poll follows.
 
-Most entities are available while polls succeed and the field they show is known; some need more, as the sliders of the Custom picture modes need one of those modes chosen. A few stay available without the projector: the README's [How it works](../README.md#how-it-works) lists them.
+Most entities are available while polls succeed and the field they show is known; some need more, as the sliders of the Custom picture modes need one of those modes chosen. A few stay available without the projector: [details.md](details.md#how-it-works) lists them.
 
 ## A change
 
@@ -74,7 +74,7 @@ While they wait for the projector to start up, a source switch made while it is 
 2. `client.py`: a setter that returns the value read back. `command()` does the rest: it takes the lock, connects, encrypts and plans the disconnect. A new kind of request gets the same from `_secured_link()`.
 3. The platform module: an entity, in most platforms one more description in a table.
 4. Names and icon: `translations/en.json` and the tables and `build()` in `tools/translations.py` (then run it; see the translations skill), and `icons.json`.
-5. `tests/fake_projector.py`: the fake's answer, then a test (`loaded` in `tests/conftest.py` sets the integration up with the fake). `docs/protocol.md`: what is known, and whether a projector was seen doing it. The README's table of entities.
+5. `tests/fake_projector.py`: the fake's answer, then a test (`loaded` in `tests/conftest.py` sets the integration up with the fake). `docs/protocol.md`: what is known, and whether a projector was seen doing it. The entity in [details.md](details.md#entities) and, in short, in the README's table.
 
 **A setting behind the HTTP API:** the request in `web_api.py`, the setting in `web_settings.py` (`WebSettings`, `SETTINGS`, `READS`, a setter that goes through `_async_change`, and a line in `diagnostics()`), and an entity based on `LSPXWebEntity` (disabled by default unless it says otherwise). Only the settings of enabled entities are read.
 

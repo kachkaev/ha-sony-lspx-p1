@@ -1,6 +1,6 @@
 # Notes for agents
 
-Home Assistant integration for the Sony LSPX-P1 projector over Bluetooth LE, plus a dashboard card. [docs/architecture.md](docs/architecture.md) shows how the parts fit together (read it first), [docs/protocol.md](docs/protocol.md) what is known of the projector. Setup and commands are in the README's Development section; skills in `.agents/skills` cover translations, screenshots, releases and protocol research.
+Home Assistant integration for the Sony LSPX-P1 projector over Bluetooth LE, plus a dashboard card. [docs/architecture.md](docs/architecture.md) shows how the parts fit together (read it first), [docs/protocol.md](docs/protocol.md) what is known of the projector. The README is for people deciding whether and how to use the integration: keep it short, and put exact behaviour, experiments and edge cases into [docs/details.md](docs/details.md). Setup and commands are in the README's Development section; skills in `.agents/skills` cover translations, screenshots, releases and protocol research.
 
 The rules below are the pitfalls that are easy to miss in the code.
 
