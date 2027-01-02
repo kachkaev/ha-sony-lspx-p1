@@ -50,6 +50,8 @@ The entities (Usage time, Bluetooth signal and the timers are disabled by defaul
 - The projector itself (not the wireless unit) must be in range. Projector firmware 3.1.15 has been tested.
 - Only the LSPX-P1 is supported, not other Sony projectors.
 
+<!-- ha-marketplace:exclude-start -->
+
 ## Installation
 
 ### Marketplace
@@ -64,6 +66,8 @@ On Home Assistant 2026.10 and older, use HACS (the Marketplace's predecessor) in
 ### Manual
 
 Copy `custom_components/sony_lspx_p1` into your Home Assistant `config/custom_components` folder and restart.
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Setup
 
