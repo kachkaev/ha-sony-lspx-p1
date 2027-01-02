@@ -9,9 +9,16 @@ Control the [Sony LSPX-P1 portable ultra short throw projector](https://helpguid
 - Switch it on and to standby, choose HDMI or one of the posters, and change the volume.
 - Adjust brightness, focus, keystone, rotation and picture settings, as on the app's control panel.
 - See the battery level and the HDMI status, and use everything in automations.
-- Put it all on a dashboard with the [card](#dashboard-card) that comes with the integration:
+- Put it all on a dashboard with the [card](#dashboard-card) that comes with the integration.
 
-<img src="https://raw.githubusercontent.com/kachkaev/ha-sony-lspx-p1/main/docs/images/card-standard.png" alt="The dashboard card, standard layout" width="300">
+<!-- HTML rather than a Markdown table: only HTML can top-align the images (valign), so the headings line up. -->
+<table>
+  <tr><th>Device page</th><th>Dashboard card</th></tr>
+  <tr>
+    <td valign="top"><img src="https://raw.githubusercontent.com/kachkaev/ha-sony-lspx-p1/main/docs/images/device-page.png" alt="The projector's device page in Home Assistant" width="400"></td>
+    <td valign="top"><img src="https://raw.githubusercontent.com/kachkaev/ha-sony-lspx-p1/main/docs/images/card-standard.png" alt="The dashboard card, standard layout" width="300"></td>
+  </tr>
+</table>
 
 ## Requirements
 
@@ -96,13 +103,6 @@ Everything on the card is also a regular entity, for your own dashboards and aut
 | Restart | Restarts the projector (experimental) |
 
 The daily timers, Usage time and Bluetooth signal are disabled by default: enable them on the projector's device page, under "+N disabled entities". [Details of every entity](docs/details.md#entities)
-
-<details>
-<summary>Screenshot of the device page</summary>
-
-<img src="https://raw.githubusercontent.com/kachkaev/ha-sony-lspx-p1/main/docs/images/device-page.png" alt="The projector's device page in Home Assistant" width="500">
-
-</details>
 
 ## Automation examples
 
