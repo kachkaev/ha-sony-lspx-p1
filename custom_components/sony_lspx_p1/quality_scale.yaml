@@ -60,7 +60,7 @@ rules:
   config-entry-unloading: done
   docs-configuration-parameters:
     status: done
-    comment: README, "Weather poster" (the only option, a weather entity).
+    comment: README, "Posters, clock and timers" (the only option, a weather entity).
   docs-installation-parameters:
     status: done
     comment: The only field is the projector to set up; the README's Setup section covers pairing.
