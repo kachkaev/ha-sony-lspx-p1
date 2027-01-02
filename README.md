@@ -7,7 +7,7 @@
 Control the [Sony LSPX-P1 portable ultra short throw projector](https://helpguide.sony.net/projector/lspxp1/v1/en/index.html) from Home Assistant over Bluetooth, without the smartphone app and without putting the projector on Wi-Fi.
 
 - Switch it on and to standby, choose HDMI or one of the posters, and change the volume.
-- Adjust brightness, focus, keystone, rotation and picture settings, as on the app's control panel.
+- Adjust brightness, focus, keystone and rotation, as on the app's control panel, and the picture settings.
 - See the battery level and the HDMI status, and use everything in automations.
 - Put it all on a dashboard with the [card](#dashboard-card) that comes with the integration.
 
@@ -76,7 +76,7 @@ The card is laid out like the app's control panel and follows your Home Assistan
   </tr>
 </table>
 
-Tap the projector's icon or name to open all the controls in a dialog. In YAML:
+In the `compact` and `standard` layouts, tap the projector's icon or name to open all the controls in a dialog. In YAML:
 
 ```yaml
 type: custom:sony-lspx-p1-card
@@ -97,9 +97,11 @@ Everything on the card is also a regular entity, for your own dashboards and aut
 | xLOUD | Sony's loudness enhancement |
 | Battery, Charge state, HDMI status | What the projector reports |
 | Connection | Whether Home Assistant reaches the projector and, if not, the likely reason |
-| Standby when HDMI has no signal, Standby when idle in the dark | Switch to standby by itself |
+| Standby when idle in the dark | The app's setting: standby after 20 minutes in a dark room while a poster shows |
+| Standby when HDMI has no signal | Standby after a time you choose without an HDMI picture (off by default; experimental, not tried on a real projector yet) |
 | Initial mode, Slideshow interval, Sync clock | [Posters and the clock](#posters-clock-and-timers) |
-| Restrict adding smartphones, Smartphones added, Smartphone names | The phones and other controllers that the projector knows |
+| Smartphones added, Smartphone names | The phones and other controllers that the projector knows |
+| Restrict adding smartphones | When on, a new phone has to enter a PIN shown by the projector |
 | Restart | Restarts the projector (experimental) |
 
 The daily timers, Usage time and Bluetooth signal are disabled by default: enable them on the projector's device page, under "+N disabled entities". [Details of every entity](docs/details.md#entities)
@@ -120,7 +122,7 @@ Show a clock when the HDMI source has had no signal for ten minutes, and switch 
       target:
         entity_id: media_player.lspx_p1_6320
       data:
-        source: Clock 1 # or HDMI, Weather, Clock 2–4, A day, Journey, Night dreams, Window
+        source: Clock 1 # always the English name: HDMI, Weather, Clock 2–4, A day, Journey, Night dreams, Window
 
 - alias: Projector standby at night
   triggers:
@@ -138,7 +140,7 @@ These go beyond the app's control panel. Each has been seen to work on one proje
 
 - **Weather poster.** Home Assistant can keep its picture in step with one of your weather entities: **Settings → Devices & services → Sony LSPX-P1 Projector**, **Configure** (the cog next to the projector), choose the **Weather entity**. When the weather changes while the poster is up, the projector briefly shows Clock 1 to redraw it. [Details](docs/details.md#weather-poster)
 - **Clock.** The clock posters drift and ignore daylight saving, as only the app sets them. Home Assistant sets the time when a clock poster appears and once a day; **Sync clock** does it at once. [Details](docs/details.md#clock)
-- **Timers and poster settings.** What the projector shows when switched on, how long each slideshow photo stays, and the app's daily on and standby times. The projector follows the timers by itself, even when Home Assistant is not running, but needs to show a poster at least once a week to keep them. [Details](docs/details.md#timers-and-poster-settings)
+- **Timers and poster settings.** What the projector shows when switched on, how long each slideshow photo stays (what this changes on the photo posters was not checked), and the app's daily on and standby times (disabled by default, see [Entities](#entities)). The projector holds about a week of timers, so they fire while Home Assistant is down too; to renew them, Home Assistant has to find it showing a poster at least once a week. [Details](docs/details.md#timers-and-poster-settings)
 
 ## Removing or blocking smartphones
 
@@ -151,15 +153,15 @@ data:
   smartphone_id: 3079
 ```
 
-Home Assistant refuses to remove or block the entry it uses itself. [Details](docs/details.md#removing-or-blocking-smartphones)
+A removed phone has to be paired again, in the app, before it can control the projector. Home Assistant refuses to remove or block the entry it uses itself. [Details](docs/details.md#removing-or-blocking-smartphones)
 
 ## How it works
 
-The integration talks to the projector over Bluetooth LE with the same [protocol](docs/protocol.md) as the official app; nothing goes over Wi-Fi. It polls once a minute and disconnects soon after, as the projector serves only one connection at a time and the smartphone app needs its turn. A change made in the app or on the projector therefore shows up within about a minute.
+The integration talks to the projector over Bluetooth LE with the same [protocol](docs/protocol.md) as the official app; nothing goes over Wi-Fi. It polls once a minute and disconnects soon after, as the projector serves only one connection at a time and the smartphone app needs its turn. A change made in the app or on the projector therefore shows up within about a minute (the timers and poster settings: up to an hour, and only while a poster shows).
 
 Switching between sources takes the projector 15–20 seconds. After a long standby it also needs about a minute to start up; a source chosen meanwhile is sent once it is ready.
 
-While the projector is switched off or out of range, its entities are unavailable, except Restart, Connection, Bluetooth signal and Standby when HDMI has no signal. They come back by themselves. [Details](docs/details.md#how-it-works)
+While the projector is switched off or out of range, its entities are unavailable, except Restart, Connection and Standby when HDMI has no signal. They come back by themselves. [Details](docs/details.md#how-it-works)
 
 ## Limitations
 
@@ -172,10 +174,10 @@ While the projector is switched off or out of range, its entities are unavailabl
 
 ## Troubleshooting
 
-- **Entities are unavailable**: the **Connection** sensor on the device page says why, as far as Home Assistant can tell. **Probably in use elsewhere** usually means that Sony's app is connected, perhaps in the background: close it, and do not let it use the phone's location at all times.
+- **Entities are unavailable**: the **Connection** sensor on the device page says why, as far as Home Assistant can tell. **Probably in use elsewhere** usually means that Sony's app is connected, perhaps in the background: close it, and do not let it use the phone's location at all times. **Refusing connections**, or **Not heard** with the projector on and near, can also mean that "Home Assistant" was denied or removed in the app: see **Asked to pair again** below, even if you were not asked.
 - **"The projector did not respond"**: if the official app does not work either, press the recessed **RESET** button next to the DC IN jack; settings and pairings survive.
 - **Pairing fails**: check that **Restrict adding smartphones** is off, that the projector is on and close to the Bluetooth adapter, and that Sony's app is closed. Pairing can take up to a minute.
-- **Asked to pair again**: look for "Home Assistant" under **Smartphones added** in the app. If it is set to **Deny**, set it to **Allow**; otherwise pair again. If that does not help, [remove](#removal) the projector from Home Assistant and add it again.
+- **Asked to pair again**: look for "Home Assistant" under **Smartphones added** in the app. If it is set to **Deny**, set it to **Allow**, then submit in Home Assistant; otherwise pair again. If that does not help, delete the projector's entry in Home Assistant (only step 1 of [Removal](#removal)) and add it again.
 
 Lasting problems also appear under **Settings → Repairs**, with what to try. More cases are in the [details](docs/details.md#troubleshooting).
 

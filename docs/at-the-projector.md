@@ -1,5 +1,7 @@
 # At the projector
 
+Set up the development environment first ([README, Development](../README.md#development)).
+
 Some things can only be checked by someone looking at the projector. Still open are [#6](https://github.com/kachkaev/ha-sony-lspx-p1/issues/6) and, with a phone and Sony's app, [#41](https://github.com/kachkaev/ha-sony-lspx-p1/issues/41) and [#42](https://github.com/kachkaev/ha-sony-lspx-p1/issues/42); what was seen for [#1](https://github.com/kachkaev/ha-sony-lspx-p1/issues/1), [#2](https://github.com/kachkaev/ha-sony-lspx-p1/issues/2), [#4](https://github.com/kachkaev/ha-sony-lspx-p1/issues/4), [#5](https://github.com/kachkaev/ha-sony-lspx-p1/issues/5), [#9](https://github.com/kachkaev/ha-sony-lspx-p1/issues/9) and [#14](https://github.com/kachkaev/ha-sony-lspx-p1/issues/14) comes from one projector. `tools/at_projector.py` walks through those checks in one sitting of about 45 minutes, 70 with the optional steps; sittings with other projectors and firmware are welcome:
 
 1. Once, register the computer with the projector (an entry "Home Assistant (dev)" under **Smartphones added**, next to the others). Use a computer other than the one Home Assistant runs on.
